@@ -272,6 +272,166 @@ Document Text:
 """
 
 
+PAYMENT_SCHEDULE_PROMPT = """You are a contract analyst extracting the complete payment schedule from a Purchase Order (PO) document.
+
+Follow these steps in order. Do not skip steps.
+
+---
+
+STEP 1 — QUOTE ALL PAYMENT-RELATED CLAUSES
+
+Before any analysis, scan every page and quote verbatim every clause, sentence, or annotation that relates to any of the following:
+- Payment terms, schedules, or frequencies ("monthly", "quarterly", "within X days")
+- Milestone-based payments ("30% upon", "70% after completion")
+- Advance payments or mobilisation advance
+- Retention money or Performance Bank Guarantee (PBG)
+- Defect Liability Period (DLP) release conditions
+- Invoice submission windows or certification requirements
+- Total contract value or unit prices
+- Any amendment modifying payment terms
+
+---
+
+STEP 2 — IDENTIFY EVERY PAYMENT OBLIGATION
+
+From the clauses quoted in Step 1 only, list every distinct payment obligation. For each one:
+- Assign a clear label (e.g. "Monthly O&M Payment", "30% Milestone — Development", "Retention Release")
+- Classify its type: RECURRING, MILESTONE, ONE_TIME, RETENTION, or PBG
+- If RECURRING, state the frequency: MONTHLY, QUARTERLY, or ANNUAL and the total number of instalments if determinable
+- State the percentage of total contract value and the INR amount if both can be determined
+- Identify what triggers or anchors the payment and classify it as FIXED, RELATIVE_KNOWN, or RELATIVE_ANCHOR
+
+---
+
+STEP 3 — COMPUTE AMOUNTS AND DATES
+
+For each payment obligation identified in Step 2:
+- Compute the per-instalment INR amount where possible (total_value x pct / instalments)
+- For FIXED or RELATIVE_KNOWN triggers: show reasoning step by step with source citations and compute the calendar date or start date
+- For RELATIVE_ANCHOR triggers: show the dependency chain, mark anchor_required, do not guess dates
+- For RECURRING obligations: compute the start date if possible; individual instalment dates will be generated programmatically from start + frequency
+
+---
+
+STEP 4 — FLAG PAYMENT ANOMALIES
+
+Note any of the following:
+- Conflicting payment clauses (e.g. clause 3 says monthly but clause 7 says quarterly)
+- Payment percentages that do not add up to 100% of contract value
+- Retention or PBG amounts with no defined release condition
+- Invoice submission windows without a certification or verification step defined
+- Redacted or missing amounts that block computation
+
+---
+
+STEP 5 — OUTPUT JSON
+
+Output ONLY valid JSON with no markdown formatting:
+
+{
+  "total_contract_value_inr": null,
+  "payment_summary": "",
+  "schedule": [
+    {
+      "label": "",
+      "payment_type": "RECURRING",
+      "frequency": "MONTHLY",
+      "total_instalments": null,
+      "amount_pct": null,
+      "amount_per_instalment_inr": null,
+      "trigger_type": "RELATIVE_ANCHOR",
+      "trigger_description": "",
+      "offset_days": null,
+      "computed_start_date": null,
+      "anchor_required": null,
+      "confidence": "HIGH",
+      "source_clause": "",
+      "source_page": 0,
+      "status": "active"
+    }
+  ],
+  "anomalies": [
+    {"type": "", "description": "", "source_clause": "", "page": 0}
+  ]
+}
+
+RULES:
+- Never invent an amount or date. If you cannot compute it from the document, set it to null.
+- Every schedule item must cite an exact verbatim source_clause. If no clause supports it, do not include the item.
+- payment_type must be exactly one of: RECURRING, MILESTONE, ONE_TIME, RETENTION, PBG.
+- frequency is only required when payment_type is RECURRING. Leave null otherwise.
+- total_instalments: if the PO says "monthly for one year" set 12. If open-ended, set null.
+- amount_per_instalment_inr: compute as total_contract_value_inr x (amount_pct / 100) / total_instalments. If any input is missing, set null.
+- Do NOT include boilerplate sections (GST compliance, labour law, supplier code of conduct).
+- Retention and PBG are separate line items, not part of the main instalment percentages.
+- If payment percentages do not total 100%, flag it as an anomaly.
+
+Document Text:
+{combined_context}
+"""
+
+
+def _run_payment_schedule(combined_context: str) -> dict:
+    """
+    Third Gemini pass: extracts a structured payment schedule from the PO —
+    recurring instalments, milestone payments, retention, PBG — with amounts
+    and trigger information. Returns an empty dict on failure so the main
+    extraction is never blocked.
+    """
+    print("  💳 Running payment schedule extraction (Gemini)...")
+
+    prompt = PAYMENT_SCHEDULE_PROMPT.replace("{combined_context}", combined_context[:35000])
+
+    schedule_item_schema = types.Schema(
+        type=types.Type.OBJECT,
+        properties={
+            "label":                   types.Schema(type=types.Type.STRING),
+            "payment_type":            types.Schema(type=types.Type.STRING),
+            "frequency":               types.Schema(type=types.Type.STRING),
+            "total_instalments":       types.Schema(type=types.Type.INTEGER),
+            "amount_pct":              types.Schema(type=types.Type.NUMBER),
+            "amount_per_instalment_inr": types.Schema(type=types.Type.NUMBER),
+            "trigger_type":            types.Schema(type=types.Type.STRING),
+            "trigger_description":     types.Schema(type=types.Type.STRING),
+            "offset_days":             types.Schema(type=types.Type.INTEGER),
+            "computed_start_date":     types.Schema(type=types.Type.STRING),
+            "anchor_required":         types.Schema(type=types.Type.STRING),
+            "confidence":              types.Schema(type=types.Type.STRING),
+            "source_clause":           types.Schema(type=types.Type.STRING,
+                description="Exact verbatim text from the document that defines this payment obligation."),
+            "source_page":             types.Schema(type=types.Type.INTEGER),
+            "status":                  types.Schema(type=types.Type.STRING),
+        }
+    )
+    anomaly_schema = types.Schema(
+        type=types.Type.OBJECT,
+        properties={
+            "type":         types.Schema(type=types.Type.STRING),
+            "description":  types.Schema(type=types.Type.STRING),
+            "source_clause": types.Schema(type=types.Type.STRING),
+            "page":         types.Schema(type=types.Type.INTEGER),
+        }
+    )
+    payment_schema = types.Schema(
+        type=types.Type.OBJECT,
+        properties={
+            "total_contract_value_inr": types.Schema(type=types.Type.NUMBER),
+            "payment_summary":          types.Schema(type=types.Type.STRING),
+            "schedule":  types.Schema(type=types.Type.ARRAY, items=schedule_item_schema),
+            "anomalies": types.Schema(type=types.Type.ARRAY, items=anomaly_schema),
+        }
+    )
+
+    success, data = run_gemini_extraction(prompt, payment_schema)
+    if success and isinstance(data, dict):
+        n = len(data.get("schedule", []))
+        print(f"  ✅ Payment schedule complete: {n} payment obligations found")
+        return data
+    else:
+        print(f"  ⚠️ Payment schedule extraction failed: {data}")
+        return {}
+
+
 def _run_deep_analysis(combined_context: str) -> dict:
     """
     Second Gemini pass: deep contract analysis returning deadlines, anomalies, raw_fields.
@@ -575,10 +735,12 @@ Document Text:
     # 4. SECOND PASS — Deep Contract Analysis (Gemini only)
     #    Only runs when the user explicitly requested it.
     # =========================================================
-    deep_analysis = _run_deep_analysis(combined_context) if run_deep_analysis else {}
+    deep_analysis    = _run_deep_analysis(combined_context)    if run_deep_analysis else {}
+    payment_schedule = _run_payment_schedule(combined_context) if run_deep_analysis else {}
 
     return {
         "status": "success",
         "profile": final_profile,
-        "deep_analysis": deep_analysis,   # deadlines, anomalies, metadata, raw_fields
+        "deep_analysis":    deep_analysis,    # deadlines, anomalies, metadata, raw_fields
+        "payment_schedule": payment_schedule, # schedule, anomalies, total_contract_value_inr
     }

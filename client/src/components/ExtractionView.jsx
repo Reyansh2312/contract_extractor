@@ -350,10 +350,12 @@ const Card = ({ title, icon, children }) => (
 );
 
 const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection, setActiveSource, dbId, onUpdate, customFields = [], scrollToField = null, onScrollToFieldDone = () => {}, loadPastPO }) => {
-  const deepAnalysis = result?._deep_analysis || null;
-  const hasRawFields = deepAnalysis?.raw_fields && Object.keys(deepAnalysis.raw_fields).length > 0;
-  const hasAnomalies = deepAnalysis?.anomalies && deepAnalysis.anomalies.length > 0;
-  const hasDeadlines = deepAnalysis?.deadlines && deepAnalysis.deadlines.length > 0;
+  const deepAnalysis    = result?._deep_analysis    || null;
+  const paymentSchedule = result?._payment_schedule || null;
+  const hasRawFields    = deepAnalysis?.raw_fields && Object.keys(deepAnalysis.raw_fields).length > 0;
+  const hasAnomalies    = deepAnalysis?.anomalies && deepAnalysis.anomalies.length > 0;
+  const hasDeadlines    = deepAnalysis?.deadlines && deepAnalysis.deadlines.length > 0;
+  const hasPaymentSchedule = paymentSchedule?.schedule && paymentSchedule.schedule.length > 0;
 
   // ── STATE ──
   const [triggerDates, setTriggerDates] = useState({});
@@ -811,6 +813,92 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
                           </div>
                         )}
 
+                      </div>
+                    );
+                  })}
+                </div>
+              </Card>
+            </div>
+          )}
+
+          {/* ── PAYMENT SCHEDULE ── */}
+          {hasPaymentSchedule && (
+            <div className="xl:col-span-2">
+              <Card title="Payment Schedule" icon={<DollarSign size={13} className="text-emerald-400"/>}>
+                {paymentSchedule.payment_summary && (
+                  <div style={{ padding: '12px 20px', borderBottom: '1px solid rgba(255,255,255,0.06)', fontSize: 12.5, color: 'rgba(255,255,255,0.6)', fontStyle: 'italic' }}>
+                    {paymentSchedule.payment_summary}
+                  </div>
+                )}
+                <div className="p-4 flex flex-col gap-3">
+                  {paymentSchedule.schedule.map((item, i) => {
+                    const TYPE_COLORS = {
+                      RECURRING: '#6366f1', MILESTONE: '#f59e0b',
+                      ONE_TIME: '#3b82f6', RETENTION: '#d946ef', PBG: '#8b5cf6'
+                    };
+                    const badgeColor = TYPE_COLORS[item.payment_type] || '#6b7280';
+
+                    return (
+                      <div key={i} id={`payment_${i}`} className="rounded-xl border border-white/5 bg-white/[0.01] p-4 flex flex-col gap-3">
+                        {/* Header row */}
+                        <div className="flex justify-between items-start">
+                          <div className="font-bold text-zinc-200 text-sm">{item.label}</div>
+                          <div className="flex items-center gap-2">
+                            {item.computed_start_date && (
+                              <div className="text-xs font-mono px-2 py-1 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                                {item.computed_start_date}
+                              </div>
+                            )}
+                            {item.source_clause && (
+                              <button
+                                onClick={() => setActiveSource({ label: item.label, quote: item.source_clause, page: item.source_page, locate: true })}
+                                title="View Source"
+                                style={{
+                                  display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                                  width: 24, height: 24, borderRadius: 6, background: 'rgba(255,255,255,0.05)',
+                                  border: '1px solid rgba(255,255,255,0.1)', color: '#4F8CFF', cursor: 'pointer'
+                                }}
+                                onMouseEnter={e => { e.currentTarget.style.background = 'rgba(79,140,255,0.1)'; }}
+                                onMouseLeave={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.05)'; }}
+                              >
+                                <Hash size={11} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Type + frequency badges + amount */}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span style={{ fontSize: 9, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em', padding: '2px 8px', borderRadius: 4, background: `${badgeColor}22`, color: badgeColor, border: `1px solid ${badgeColor}44` }}>
+                            {item.payment_type}
+                          </span>
+                          {item.frequency && (
+                            <span className="text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-white/10 text-zinc-300 border border-white/10">
+                              {item.frequency}{item.total_instalments ? ` × ${item.total_instalments}` : ''}
+                            </span>
+                          )}
+                          {item.amount_pct != null && (
+                            <span className="text-xs font-mono text-zinc-300">{item.amount_pct}%</span>
+                          )}
+                          {item.amount_per_instalment_inr != null && (
+                            <span className="text-xs font-mono font-bold text-emerald-400">
+                              ₹{Number(item.amount_per_instalment_inr).toLocaleString('en-IN', { maximumFractionDigits: 0 })} / instalment
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Trigger info */}
+                        <div className="text-xs text-zinc-400 flex items-center gap-2">
+                          <span className="uppercase tracking-wider text-[9px] bg-white/10 px-1.5 py-0.5 rounded font-bold">
+                            {item.trigger_type}
+                          </span>
+                          {item.trigger_description}
+                          {item.anchor_required && !item.computed_start_date && (
+                            <span className="ml-1 text-[9px] font-bold uppercase text-amber-400 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">
+                              Anchor Required: {item.anchor_required}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     );
                   })}

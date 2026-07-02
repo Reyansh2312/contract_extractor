@@ -89,6 +89,9 @@ def _build_profile_from_record(record: PurchaseOrderRecord) -> dict:
     if "_deep_analysis" in custom_data:
         profile["_deep_analysis"] = custom_data["_deep_analysis"]
 
+    if "_payment_schedule" in custom_data:
+        profile["_payment_schedule"] = custom_data["_payment_schedule"]
+
     custom_schema = _load_schema()
     for cf in custom_schema:
         k = cf["key"]
@@ -137,9 +140,10 @@ def run_pipeline_task(task_id: str, file_path: str, run_deep: bool, filename: st
         if result.get("status") == "failed":
             raise Exception(result.get("message", "Extraction failed"))
 
-        profile = result.get("profile", {})
-        deep_analysis = result.get("deep_analysis", {})
-        
+        profile          = result.get("profile", {})
+        deep_analysis    = result.get("deep_analysis", {})
+        payment_schedule = result.get("payment_schedule", {})
+
         def get_val(field):
             return profile.get(field, {}).get("value", "not_found")
         def get_quote(field):
@@ -150,6 +154,8 @@ def run_pipeline_task(task_id: str, file_path: str, run_deep: bool, filename: st
         initial_custom_fields = {"_extraction_mode": "deep" if run_deep else "primary"}
         if deep_analysis:
             initial_custom_fields["_deep_analysis"] = deep_analysis
+        if payment_schedule:
+            initial_custom_fields["_payment_schedule"] = payment_schedule
 
         db_record = PurchaseOrderRecord(
             filename=filename,
@@ -336,6 +342,21 @@ async def get_calendar_events(db: Session = Depends(get_db)):
                     "po_id": r.id, "field_key": f"deadline_{idx}",
                     "label": f"{dl.get('label') or 'Deadline'} — {label_base}",
                     "date": dl["computed_date"],
+                    "source": source_cat,
+                })
+
+        # Payment schedule items with a computed start date also go into the calendar.
+        ps = (r.custom_fields or {}).get("_payment_schedule", {})
+        for idx, item in enumerate(ps.get("schedule", []) or []):
+            if _is_real_date(item.get("computed_start_date")):
+                p_type = item.get("payment_type", "").lower()
+                source_cat = "payment"
+                if p_type in ("retention", "pbg"):
+                    source_cat = "warranty"
+                events.append({
+                    "po_id": r.id, "field_key": f"payment_{idx}",
+                    "label": f"{item.get('label') or 'Payment'} — {label_base}",
+                    "date": item["computed_start_date"],
                     "source": source_cat,
                 })
 
