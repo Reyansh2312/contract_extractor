@@ -97,6 +97,18 @@ const App = () => {
           }
           const oldVal = prev[field]?.value;
           const currentHistory = prev[field]?.history || [];
+
+          const newActionLogEntry = {
+            action_type: 'MANUAL_EDIT',
+            description: `User manually updated ${field}`,
+            field: field,
+            old_value: oldVal,
+            new_value: value,
+            reason: reason,
+            timestamp: new Date().toISOString()
+          };
+
+          const currentActionLog = prev.action_log || [];
           return {
             ...prev,
             [field]: {
@@ -107,8 +119,8 @@ const App = () => {
                 new_value: value,
                 timestamp: new Date().toISOString()
               }]
-            }
-            // Removed the action_history update logic here. Field edits stay purely at the field level.
+            },
+            action_log: [newActionLogEntry, ...currentActionLog]
           };
         });
         fetchHistory(); 
