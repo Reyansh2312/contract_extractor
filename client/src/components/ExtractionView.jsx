@@ -450,6 +450,71 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
             </div>
           </div>
 
+          {/* ── ACTION HISTORY & NOTES ── */}
+          <div className="xl:col-span-2">
+            <Card title="PO Action History & Notes" icon={<History size={13} className="text-blue-400"/>}>
+              <div className="p-5 flex flex-col gap-5">
+                <div className="flex gap-3">
+                  <input
+                    type="text"
+                    value={noteInput}
+                    onChange={(e) => setNoteInput(e.target.value)}
+                    placeholder="Add a manual note or update log..."
+                    className="mac-glass-input flex-1"
+                    style={{ minHeight: 42, padding: '0 16px' }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && noteInput.trim()) {
+                        onAddNote(dbId, noteInput.trim());
+                        setNoteInput("");
+                      }
+                    }}
+                  />
+                  <button
+                    onClick={() => { if (noteInput.trim()) { onAddNote(dbId, noteInput.trim()); setNoteInput(""); } }}
+                    disabled={!noteInput.trim()}
+                    className="mac-btn-primary flex items-center gap-2 px-5 disabled:opacity-50"
+                  >
+                    <Send size={15} /> Save Note
+                  </button>
+                </div>
+                <div className="flex flex-col gap-0 border-l-2 border-white/5 ml-4 mt-2 pl-6 relative">
+                  {actionsHistory.length > 0 ? (
+                    <>
+                      <div className="relative pb-6 last:pb-0">
+                        <div className="absolute -left-[31px] top-1 w-3 h-3 rounded-full bg-blue-500/20 border-2 border-blue-400" />
+                        <div className="text-[14px] text-white-500 font-mono mb-1">
+                          {new Date(actionsHistory[0].timestamp + (actionsHistory[0].timestamp.endsWith('Z') ? '' : 'Z')).toLocaleString('en-IN')}
+                        </div>
+                        <div className="flex items-center gap-2 mb-1.5">
+                          <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-white/5 text-zinc-300 border border-white/10">{actionsHistory[0].action_type}</span>
+                        </div>
+                        <div className="text-sm text-zinc-200 leading-relaxed bg-white/[0.02] p-3 rounded-xl border border-white/[0.05]">{actionsHistory[0].description}</div>
+                      </div>
+                      {actionsHistory.length > 1 && (
+                        <button onClick={() => setIsHistoryExpanded(!isHistoryExpanded)} className="flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 font-semibold mb-4 transition-colors bg-transparent border-none cursor-pointer p-0" style={{ outline: 'none' }}>
+                          {isHistoryExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                          {isHistoryExpanded ? "Collapse history" : `View ${actionsHistory.length - 1} earlier actions`}
+                        </button>
+                      )}
+                      {isHistoryExpanded && actionsHistory.slice(1).map((act, i) => (
+                        <div key={i} className="relative pb-6 last:pb-0">
+                          <div className="absolute -left-[31px] top-1 w-3 h-3 rounded-full bg-blue-500/20 border-2 border-blue-400 opacity-50" />
+                          <div className="text-[10px] text-zinc-500 font-mono mb-1">{new Date(act.timestamp + (act.timestamp.endsWith('Z') ? '' : 'Z')).toLocaleString('en-IN')}</div>
+                          <div className="flex items-center gap-2 mb-1.5">
+                            <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-white/5 text-zinc-300 border border-white/10 opacity-80">{act.action_type}</span>
+                          </div>
+                          <div className="text-sm text-zinc-400 leading-relaxed bg-white/[0.01] p-3 rounded-xl border border-white/[0.03]">{act.description}</div>
+                        </div>
+                      ))}
+                    </>
+                  ) : (
+                    <div className="text-sm text-zinc-500 italic pb-2">No actions recorded yet.</div>
+                  )}
+                </div>
+              </div>
+            </Card>
+          </div>
+
           <Card title="Document Headers" icon={<FileText size={13} />}>
             <ProfileRow icon={<Hash size={14} />} label="PO Number" fieldKey="po_number" data={result.po_number} dbId={dbId} onUpdate={onUpdate} setActiveSource={setActiveSource} />
             <ProfileRow icon={<Building size={14} />} label="Vendor Name" fieldKey="vendor_name" data={result.vendor_name} dbId={dbId} onUpdate={onUpdate} setActiveSource={setActiveSource} />
@@ -461,45 +526,6 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
 
           <div className="flex flex-col gap-6">
             
-            {/* ── FEATURE 4: PO ACTIONS HISTORY PANEL ── */}
-            <Card title="Action History" icon={<History size={13} />}>
-              <div style={{ maxHeight: 400, overflowY: 'auto', padding: '10px 0' }}>
-                {result.action_log?.length > 0 ? (
-                  result.action_log.map((log, i) => (
-                    <div key={i} style={{ padding: '12px 20px', borderBottom: '1px solid rgba(255,255,255,0.04)', display: 'flex', gap: 12 }}>
-                      <div style={{ fontSize: 18 }}>
-                        {log.action_type === 'UPLOAD' && '📤'}
-                        {log.action_type === 'AI_EXTRACTION' && '🤖'}
-                        {log.action_type === 'AI_EXTRACTION_UPGRADE' && '⚡'}
-                        {log.action_type === 'MANUAL_EDIT' && '✍️'}
-                        {log.action_type === 'CUSTOM_FIELD_ADDED' && '✨'}
-                        {log.action_type === 'CUSTOM_FIELD_UPDATED' && '🔄'}
-                        {log.action_type === 'FIELD_DELETED' && '🗑️'}
-                      </div>
-                      <div style={{ flex: 1 }}>
-                        <div style={{ fontSize: 13, fontWeight: 600, color: '#fff' }}>{log.description}</div>
-                        <div style={{ fontSize: 11, color: '#71717a', marginTop: 2 }}>
-                          {new Date(log.timestamp).toLocaleString()} 
-                          {log.field && ` • Field: ${log.field}`}
-                        </div>
-                        {log.reason && (
-                          <div style={{ 
-                            fontSize: 11, color: '#fbbf24', marginTop: 6, fontStyle: 'italic', 
-                            background: 'rgba(251,191,36,0.1)', padding: '5px 10px', 
-                            borderRadius: 6, display: 'inline-block' 
-                          }}>
-                            💬 Reason: {log.reason}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <div style={{ padding: 20, textAlign: 'center', color: '#52525b', fontSize: 12 }}>No history available.</div>
-                )}
-              </div>
-            </Card>
-
             <Card title="Terms & Conditions" icon={<Shield size={13} />}>
               <ProfileRow icon={<Shield size={14} />} label="Conditions" fieldKey="conditions_of_agreement" data={result.conditions_of_agreement} dbId={dbId} onUpdate={onUpdate} setActiveSource={setActiveSource} />
               <ProfileRow icon={<DollarSign size={14} />} label="Payment Terms" fieldKey="conditions_of_payment" data={result.conditions_of_payment} dbId={dbId} onUpdate={onUpdate} setActiveSource={setActiveSource} />
