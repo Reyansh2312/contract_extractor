@@ -5,6 +5,7 @@ import { Calendar as CalendarIcon, FileText, LayoutList, UploadCloud } from 'luc
 import Sidebar from './components/Sidebar';
 import CalendarView from './components/CalendarView';
 import ExtractionView from './components/ExtractionView';
+import PODetailsView from './components/PODetailsView';
 import SourceSidebar from './components/SourceSidebar';
 import AllPOsView from './components/AllPOsView';
 
@@ -39,27 +40,33 @@ const App = () => {
     } catch (err) { console.error("Failed to load schema", err); }
   };
 
-  const loadPastPO = async (id, fieldKey = null) => {
-    setLoading(true);
-    setResult(null);
-    setActiveSource(null);
-    // ── ONLY SWITCH TO DETAILS ONCE RESULT IS FETCHING ──
-    setActiveTab('details');
-    setScrollToField(null);
+  // `silent` is used when we're just re-syncing an already-open PO after an edit,
+  // status change, or note (see handleFieldUpdate/handleStatusChange/handleAddNote below).
+  // In that case we deliberately do NOT touch `loading`, `result`, or `activeTab` up front —
+  // the existing details stay on screen the whole time and are swapped in once the fresh
+  // data arrives, so nothing flashes back to the upload screen or a loading state.
+  const loadPastPO = async (id, fieldKey = null, { silent = false } = {}) => {
+    if (!silent) {
+      setLoading(true);
+      setResult(null);
+      setActiveSource(null);
+      setActiveTab('details');
+      setScrollToField(null);
+    }
     try {
       const res = await fetch(`http://localhost:8000/api/pos/${id}`);
       const data = await res.json();
       setResult(data.extraction_result.profile);
       setFile({ name: data.filename });
       setDbId(data.db_id);
-      
-      fetchHistory(); 
+      if (!silent) setActiveTab('details');
 
+      fetchHistory(); 
       if (fieldKey) setScrollToField(fieldKey);
     } catch (err) {
       setError("Failed to load PO details.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -75,7 +82,7 @@ const App = () => {
           setFile(null);
           setActiveSource(null);
           setDbId(null);
-          setActiveTab('all'); // Go back to All POs if the current one is deleted
+          setActiveTab('all'); 
         }
       }
     } catch (err) {
@@ -92,40 +99,44 @@ const App = () => {
         body: JSON.stringify({ field, value, reason })
       });
       if (res.ok) {
-        setResult(prev => {
-          const oldVal = prev[field]?.value;
-          const currentHistory = prev[field]?.history || [];
-          
-          const newActionLogEntry = {
-            action_type: 'MANUAL_EDIT',
-            description: `User manually updated ${field}`,
-            field: field,
-            old_value: oldVal,
-            new_value: value,
-            reason: reason,
-            timestamp: new Date().toISOString()
-          };
-
-          const currentActionLog = prev.action_log || [];
-
-          return {
-            ...prev,
-            [field]: {
-              ...prev[field],
-              value,
-              history: [...currentHistory, {
-                old_value: oldVal,
-                new_value: value,
-                timestamp: new Date().toISOString()
-              }]
-            },
-            action_log: [newActionLogEntry, ...currentActionLog]
-          };
-        });
-        fetchHistory(); 
+        loadPastPO(id, null, { silent: true }); // Re-sync in the background, no flash
       }
     } catch (err) {
       console.error("Network error during update", err);
+    }
+  };
+
+  // ── FOR FRIEND'S UI: Handle Status Open/Close ──
+  const handleStatusChange = async (id, newStatus) => {
+    if (!id) return;
+    try {
+      const res = await fetch(`http://localhost:8000/api/pos/${id}/field`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ field: 'status', value: newStatus, reason: `Status explicitly marked as ${newStatus}` })
+      });
+      if (res.ok) {
+        loadPastPO(id, null, { silent: true }); // Reload to fetch the updated history logs, no flash
+      }
+    } catch (e) {
+      console.error("Status update failed:", e);
+    }
+  };
+
+  // ── FOR FRIEND'S UI: Handle Custom Manual Notes ──
+  const handleAddNote = async (id, noteText) => {
+    if (!id || !noteText.trim()) return;
+    try {
+      const res = await fetch(`http://localhost:8000/api/pos/${id}/note`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: noteText.trim() })
+      });
+      if (res.ok) {
+        loadPastPO(id, null, { silent: true }); // Reload to show the new note in the timeline, no flash
+      }
+    } catch (e) {
+      console.error("Adding note failed:", e);
     }
   };
 
@@ -158,19 +169,16 @@ const App = () => {
     setError(null);
     setResult(null);
     setActiveSource(null);
-    // ── KEEP USER ON EXTRACTION TAB DURING UPLOAD & PROCESSING ──
     setActiveTab('extraction'); 
     setDbId(null);
   };
 
-  // ── DYNAMIC TABS LOGIC ──
   const TABS = [
     { id: 'calendar',   label: 'Deadlines',   Icon: CalendarIcon },
     { id: 'all',        label: 'All POs',     Icon: LayoutList   },
-    { id: 'extraction', label: 'Extraction',  Icon: UploadCloud  },
+    { id: 'extraction', label: 'New Upload',  Icon: UploadCloud  },
   ];
 
-  // Only show the "PO Details" tab if a document is currently active
   if (dbId || result) {
     TABS.push({ id: 'details', label: 'PO Details', Icon: FileText });
   }
@@ -179,9 +187,7 @@ const App = () => {
     display: 'flex', alignItems: 'center', gap: 6,
     padding: '7px 18px', borderRadius: 8, border: 'none', cursor: 'pointer',
     fontSize: 13, fontWeight: 500, transition: 'all 0.18s',
-    background: active
-      ? 'linear-gradient(to bottom, #404040, #303030)'
-      : 'transparent',
+    background: active ? 'linear-gradient(to bottom, #404040, #303030)' : 'transparent',
     color: active ? '#fff' : '#737373',
     boxShadow: active ? '0 2px 8px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.06)' : 'none',
   });
@@ -229,7 +235,6 @@ const App = () => {
               <button 
                 key={id} 
                 onClick={() => {
-                  // If the user clicks "Extraction", clear out the old data to show the fresh upload screen
                   if (id === 'extraction') {
                     setResult(null);
                     setFile(null);
@@ -258,23 +263,28 @@ const App = () => {
             />
           )}
           
-          {/* Both New Uploads and PO Details use the ExtractionView component, just in different states */}
-          {(activeTab === 'extraction' || activeTab === 'details') && (
+          {activeTab === 'extraction' && (
             <ExtractionView
               file={file}
-              loading={loading}
               error={error}
-              result={result}
               fileInputRef={fileInputRef}
               handleFileSelection={handleFileSelection}
-              handleAnalyze={handleAnalyze}
+              loadPastPO={loadPastPO}
+            />
+          )}
+
+          {activeTab === 'details' && (
+            <PODetailsView
+              result={result}
+              loading={loading}
               setActiveSource={setActiveSource}
               dbId={dbId}
               onUpdate={handleFieldUpdate}
+              onStatusChange={handleStatusChange}
+              onAddNote={handleAddNote}
               customFields={customFields}
               scrollToField={scrollToField}
               onScrollToFieldDone={() => setScrollToField(null)}
-              loadPastPO={loadPastPO}
             />
           )}
         </div>
@@ -282,24 +292,9 @@ const App = () => {
 
       {activeSource && dbId && (
         <>
-          <div
-            onClick={() => setActiveSource(null)}
-            style={{
-              position: 'fixed', inset: 0, zIndex: 40,
-              background: 'rgba(0,0,0,0.35)', backdropFilter: 'blur(1px)',
-              animation: 'fadeIn 0.2s ease',
-            }}
-          />
-          <div style={{
-            position: 'fixed', top: 0, right: 0, bottom: 0,
-            zIndex: 50, width: 600,
-            display: 'flex', flexDirection: 'column',
-          }}>
-            <SourceSidebar
-              activeSource={activeSource}
-              onClose={() => setActiveSource(null)}
-              dbId={dbId}
-            />
+          <div onClick={() => setActiveSource(null)} style={{ position: 'fixed', inset: 0, zIndex: 40, background: 'rgba(0,0,0,0.35)', backdropFilter: 'blur(1px)', animation: 'fadeIn 0.2s ease' }} />
+          <div style={{ position: 'fixed', top: 0, right: 0, bottom: 0, zIndex: 50, width: 600, display: 'flex', flexDirection: 'column' }}>
+            <SourceSidebar activeSource={activeSource} onClose={() => setActiveSource(null)} dbId={dbId} />
           </div>
         </>
       )}
