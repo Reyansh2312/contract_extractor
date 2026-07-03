@@ -1,6 +1,7 @@
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Depends, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 import shutil
 import os
 import re
@@ -12,11 +13,9 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from typing import Optional
 
-from database.connection import engine, Base, get_db
+from database.connection import engine, Base, get_db, SessionLocal
 from database.models import PurchaseOrderRecord
 
-class ActionNotePayload(BaseModel):
-    note: str
 from extractor.ingestion import extract_and_chunk_pdf
 from extractor.extraction import extract_contract_profile_with_combined_pipeline
 
@@ -37,10 +36,11 @@ os.makedirs(PERMANENT_STORAGE_DIR, exist_ok=True)
 # ═══════════════════════════════════════════════════════════════════════════
 #  CONSTANTS
 # ═══════════════════════════════════════════════════════════════════════════
+# EDITED: Added "filename" to BUILT_IN_COLS so it can be updated via the generic PATCH route
 BUILT_IN_COLS = {
     "po_number", "vendor_name", "vendor_contact_address", "effective_date",
     "lapse_expiry_date", "total_value", "conditions_of_agreement",
-    "conditions_of_payment", "authorising_signatory"
+    "conditions_of_payment", "authorising_signatory", "filename"
 }
 
 SCHEMA_FILE = "data/custom_fields.json"
@@ -65,7 +65,7 @@ def _save_schema(fields: list):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-#  PROFILE RECONSTRUCTION HELPER
+#  PROFILE RECONSTRUCTION HELPER (Includes Actions History Log)
 # ═══════════════════════════════════════════════════════════════════════════
 def _build_profile_from_record(record: PurchaseOrderRecord) -> dict:
     quotes       = record.source_quotes or {}
@@ -76,6 +76,8 @@ def _build_profile_from_record(record: PurchaseOrderRecord) -> dict:
         return [h for h in full_history if h.get("field") == field_name]
 
     profile = {
+        # EDITED: Exposing filename so frontend can display and edit the PO Title
+        "filename":                {"value": record.filename,                "source_quote": "",                                        "history": get_hist("filename")},
         "po_number":               {"value": record.po_number,               "source_quote": quotes.get("po_number", ""),               "history": get_hist("po_number")},
         "vendor_name":             {"value": record.vendor_name,             "source_quote": quotes.get("vendor_name", ""),             "history": get_hist("vendor_name")},
         "vendor_contact_address":  {"value": record.vendor_contact_address,  "source_quote": quotes.get("vendor_contact_address", ""),  "history": get_hist("vendor_contact_address")},
@@ -102,6 +104,9 @@ def _build_profile_from_record(record: PurchaseOrderRecord) -> dict:
             "_custom":     True,
             "_meta":       cf,
         }
+
+    # Pass the complete sorted action log directly to frontend for the History Panel
+    profile["action_log"] = sorted(full_history, key=lambda x: x.get('timestamp', ''), reverse=True)
 
     return profile
 
@@ -147,17 +152,26 @@ def run_pipeline_task(task_id: str, file_path: str, run_deep: bool, filename: st
         def get_quote(field):
             return profile.get(field, {}).get("source_quote", "Quote missing")
 
-        quotes_dict = {f: get_quote(f) for f in BUILT_IN_COLS}
+        quotes_dict = {f: get_quote(f) for f in BUILT_IN_COLS if f != "filename"}
 
         initial_custom_fields = {"_extraction_mode": "deep" if run_deep else "primary"}
         if deep_analysis:
             initial_custom_fields["_deep_analysis"] = deep_analysis
 
-        initial_actions = [{
-            "timestamp": datetime.utcnow().isoformat(),
-            "action_type": "Uploaded",
-            "description": f"Document processed via {'Deep Analysis' if run_deep else 'Primary Fields'} pipeline."
-        }]
+        initial_logs = [
+            {
+                "timestamp": datetime.utcnow().isoformat(),
+                "action_type": "UPLOAD",
+                "description": "Document uploaded and pipeline initialized",
+                "field": None, "old_value": None, "new_value": None, "reason": None
+            },
+            {
+                "timestamp": datetime.utcnow().isoformat(),
+                "action_type": "AI_EXTRACTION",
+                "description": "AI successfully extracted core fields and deep analysis" if run_deep else "AI successfully extracted primary core fields",
+                "field": None, "old_value": None, "new_value": None, "reason": None
+            }
+        ]
 
         db_record = PurchaseOrderRecord(
             filename=filename,
@@ -175,8 +189,8 @@ def run_pipeline_task(task_id: str, file_path: str, run_deep: bool, filename: st
             line_items=get_val("line_items"),
             source_quotes=quotes_dict,
             custom_fields=initial_custom_fields,
-            actions_history=initial_actions,
-            status="Open"
+            edit_history=initial_logs, # Save logs
+            status="Pending Review"
         )
         
         db_session.add(db_record)
@@ -242,10 +256,20 @@ async def process_contract_profile(
                     from extractor.extraction import _run_deep_analysis
                     deep_analysis = _run_deep_analysis(all_text)
                     if deep_analysis:
-                        from sqlalchemy.orm.attributes import flag_modified
                         existing_custom["_deep_analysis"] = deep_analysis
                         existing_record.custom_fields = existing_custom
                         flag_modified(existing_record, "custom_fields")
+                        
+                        history_log = existing_record.edit_history or []
+                        history_log.append({
+                            "timestamp": datetime.utcnow().isoformat(),
+                            "action_type": "AI_EXTRACTION_UPGRADE",
+                            "description": "System upgraded cached record with Deep Analysis",
+                            "field": None, "old_value": None, "new_value": None, "reason": None
+                        })
+                        existing_record.edit_history = history_log
+                        flag_modified(existing_record, "edit_history")
+                        
                         db.commit()
                         db.refresh(existing_record)
             except Exception as e:
@@ -266,7 +290,6 @@ async def process_contract_profile(
     background_tasks.add_task(run_pipeline_task, task_id, file_path, run_deep, file.filename, file_hash)
     
     return {"task_id": task_id}
-
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -347,20 +370,11 @@ async def get_po_details(po_id: int, db: Session = Depends(get_db)):
     record = db.query(PurchaseOrderRecord).filter(PurchaseOrderRecord.id == po_id).first()
     if not record:
         raise HTTPException(status_code=404, detail="PO not found")
-    
-    profile = _build_profile_from_record(record)
-    profile["_meta"] = {
-        "status": record.status or "Open",
-        "actions_history": record.actions_history or []
-    }
-    
     return {
         "filename":          record.filename,
         "db_id":             record.id,
-        "extraction_result": {"status": "success", "profile": profile}
+        "extraction_result": {"status": "success", "profile": _build_profile_from_record(record)}
     }
-
-
 
 
 @app.delete("/api/pos/{po_id}")
@@ -377,31 +391,6 @@ async def delete_purchase_order(po_id: int, db: Session = Depends(get_db)):
     db.commit()
     return {"status": "success", "message": f"PO {po_id} deleted successfully"}
 
-class StatusUpdatePayload(BaseModel):
-    status: str
-
-@app.patch("/api/pos/{po_id}/status")
-async def update_po_status(po_id: int, payload: StatusUpdatePayload, db: Session = Depends(get_db)):
-    record = db.query(PurchaseOrderRecord).filter(PurchaseOrderRecord.id == po_id).first()
-    if not record:
-        raise HTTPException(status_code=404, detail="PO not found")
-    
-    old_status = record.status or "Open"
-    record.status = payload.status
-    
-    history = record.actions_history or []
-    history.insert(0, {
-        "timestamp": datetime.utcnow().isoformat(),
-        "action_type": "Status Change",
-        "description": f"Status changed from {old_status} to {payload.status}"
-    })
-    record.actions_history = history
-    from sqlalchemy.orm.attributes import flag_modified
-    flag_modified(record, "actions_history")
-    db.commit()
-    return {"status": "success", "new_status": record.status, "actions_history": record.actions_history}
-
-
 
 @app.patch("/api/pos/{po_id}/field")
 async def update_po_field(po_id: int, payload: dict, db: Session = Depends(get_db)):
@@ -411,19 +400,18 @@ async def update_po_field(po_id: int, payload: dict, db: Session = Depends(get_d
 
     field     = payload.get("field")
     new_value = payload.get("value")
+    reason    = payload.get("reason", "") # Extracts reason from frontend
 
     if field in BUILT_IN_COLS:
         old_value = getattr(record, field, None)
         setattr(record, field, new_value)
     elif field == "_deep_analysis":
-        from sqlalchemy.orm.attributes import flag_modified
         custom = record.custom_fields or {}
         old_value = "Deadline updated manually"
         custom["_deep_analysis"] = new_value 
         record.custom_fields = custom
         flag_modified(record, "custom_fields")
     else:
-        from sqlalchemy.orm.attributes import flag_modified
         custom    = record.custom_fields or {}
         entry     = custom.get(field, {})
         old_value = entry.get("value") if isinstance(entry, dict) else entry
@@ -431,19 +419,23 @@ async def update_po_field(po_id: int, payload: dict, db: Session = Depends(get_d
         record.custom_fields = custom
         flag_modified(record, "custom_fields")
 
+    # Logging the manual edit action with REASON
     history_log = record.edit_history or []
     history_log.append({
-        "field":     field,
+        "timestamp": datetime.utcnow().isoformat(),
+        "action_type": "MANUAL_EDIT",
+        "description": f"User manually updated {field}",
+        "field": field,
         "old_value": old_value,
         "new_value": new_value,
-        "timestamp": datetime.utcnow().isoformat()
+        "reason": reason
     })
     record.edit_history = history_log
+    flag_modified(record, "edit_history")
+    
     record.status = "Manually Verified"
-
     db.commit()
     return {"status": "success", "message": f"{field} updated"}
-
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -610,14 +602,28 @@ async def create_custom_field(payload: CustomFieldCreate, db: Session = Depends(
             continue
         try:
             from extractor.ingestion import extract_and_chunk_pdf
-            from sqlalchemy.orm.attributes import flag_modified
             chunks   = extract_and_chunk_pdf(record.pdf_file_path)
             all_text = "\n".join(c["text"] for c in chunks)
             extracted = _gemini_extract_custom(all_text, new_field)
+            
             custom = record.custom_fields or {}
             custom[payload.key] = extracted
             record.custom_fields = custom
             flag_modified(record, "custom_fields")
+            
+            history_log = record.edit_history or []
+            history_log.append({
+                "timestamp": datetime.utcnow().isoformat(),
+                "action_type": "CUSTOM_FIELD_ADDED",
+                "description": f"System extracted new custom field: {payload.name}",
+                "field": payload.key,
+                "old_value": None,
+                "new_value": extracted.get("value"),
+                "reason": None
+            })
+            record.edit_history = history_log
+            flag_modified(record, "edit_history")
+            
             updated += 1
         except Exception as e:
             print(f"⚠️ Back-fill failed for PO {record.id}: {e}")
@@ -640,7 +646,6 @@ async def update_custom_field(field_key: str, payload: CustomFieldUpdate, db: Se
 
     rerun_count = 0
     if payload.rerun:
-        from sqlalchemy.orm.attributes import flag_modified
         records = db.query(PurchaseOrderRecord).all()
         for record in records:
             if not record.pdf_file_path or not os.path.exists(record.pdf_file_path):
@@ -650,10 +655,26 @@ async def update_custom_field(field_key: str, payload: CustomFieldUpdate, db: Se
                 chunks   = extract_and_chunk_pdf(record.pdf_file_path)
                 all_text = "\n".join(c["text"] for c in chunks)
                 extracted = _gemini_extract_custom(all_text, fields[idx])
+                
                 custom = record.custom_fields or {}
+                old_val = custom.get(field_key, {}).get("value")
                 custom[field_key] = extracted
                 record.custom_fields = custom
                 flag_modified(record, "custom_fields")
+                
+                history_log = record.edit_history or []
+                history_log.append({
+                    "timestamp": datetime.utcnow().isoformat(),
+                    "action_type": "CUSTOM_FIELD_UPDATED",
+                    "description": f"System re-extracted custom field: {fields[idx]['name']}",
+                    "field": field_key,
+                    "old_value": old_val,
+                    "new_value": extracted.get("value"),
+                    "reason": None
+                })
+                record.edit_history = history_log
+                flag_modified(record, "edit_history")
+                
                 rerun_count += 1
             except Exception as e:
                 print(f"⚠️ Re-extract failed for PO {record.id}: {e}")
@@ -671,31 +692,27 @@ async def delete_custom_field(field_key: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Custom field not found.")
     _save_schema(fields)
 
-    from sqlalchemy.orm.attributes import flag_modified
     records = db.query(PurchaseOrderRecord).all()
     for record in records:
         custom = record.custom_fields or {}
         if field_key in custom:
+            old_val = custom.get(field_key, {}).get("value")
             custom.pop(field_key)
             record.custom_fields = custom
             flag_modified(record, "custom_fields")
+            
+            history_log = record.edit_history or []
+            history_log.append({
+                "timestamp": datetime.utcnow().isoformat(),
+                "action_type": "FIELD_DELETED",
+                "description": f"Custom field definition deleted globally",
+                "field": field_key,
+                "old_value": old_val,
+                "new_value": None,
+                "reason": None
+            })
+            record.edit_history = history_log
+            flag_modified(record, "edit_history")
+            
     db.commit()
     return {"status": "deleted", "key": field_key}
-# Route to add a note
-@app.post("/api/pos/{po_id}/notes")
-async def add_po_note(po_id: int, payload: ActionNotePayload, db: Session = Depends(get_db)):
-    record = db.query(PurchaseOrderRecord).filter(PurchaseOrderRecord.id == po_id).first()
-    if not record:
-        raise HTTPException(status_code=404, detail="PO not found")
-    
-    history = record.actions_history or []
-    history.insert(0, {
-        "timestamp": datetime.utcnow().isoformat(),
-        "action_type": "Manual Note",
-        "description": payload.note
-    })
-    record.actions_history = history
-    from sqlalchemy.orm.attributes import flag_modified
-    flag_modified(record, "actions_history")
-    db.commit()
-    return {"status": "success", "actions_history": record.actions_history}
