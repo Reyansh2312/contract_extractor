@@ -95,6 +95,9 @@ def _build_profile_from_record(record: PurchaseOrderRecord) -> dict:
     if "_payment_schedule" in custom_data:
         profile["_payment_schedule"] = custom_data["_payment_schedule"]
 
+    if "_po_name" in custom_data:
+        profile["_po_name"] = custom_data["_po_name"]
+
     profile["_custom_dates"] = custom_data.get("_custom_dates", [])
 
     custom_schema = _load_schema()

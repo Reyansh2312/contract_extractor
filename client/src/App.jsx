@@ -1,6 +1,6 @@
 // src/App.jsx
 import React, { useState, useRef, useEffect } from 'react';
-import { Calendar as CalendarIcon, FileText, LayoutList, UploadCloud } from 'lucide-react';
+import { Calendar as CalendarIcon, FileText, LayoutList, UploadCloud, Edit2, Check, X } from 'lucide-react';
 
 import Sidebar from './components/Sidebar';
 import CalendarView from './components/CalendarView';
@@ -20,10 +20,19 @@ const App = () => {
   const [activeSource, setActiveSource] = useState(null);
   const [activeTab, setActiveTab] = useState('calendar');
   const [scrollToField, setScrollToField] = useState(null);
+  const [poName, setPoName] = useState('');
+  const [poNameEditing, setPoNameEditing] = useState(false);
+  const [poNameTemp, setPoNameTemp] = useState('');
 
   const fileInputRef = useRef(null);
 
   useEffect(() => { fetchHistory(); fetchCustomFields(); }, []);
+
+  useEffect(() => {
+    const name = result?._po_name || file?.name || '';
+    setPoName(name);
+    setPoNameEditing(false);
+  }, [result, file]);
 
   const fetchHistory = async () => {
     try {
@@ -94,6 +103,9 @@ const App = () => {
         setResult(prev => {
           if (field === "_deep_analysis") {
             return { ...prev, _deep_analysis: value };
+          }
+          if (field === "_po_name") {
+            return { ...prev, _po_name: value };
           }
           const oldVal = prev[field]?.value;
           const currentHistory = prev[field]?.history || [];
@@ -329,6 +341,76 @@ const App = () => {
             ))}
           </div>
         </header>
+
+        {/* ── PO NAME BANNER ── only shown when a PO is loaded */}
+        {file && (
+          <div style={{
+            marginBottom: 20, padding: '12px 20px',
+            background: 'rgba(255,255,255,0.02)',
+            border: '1px solid rgba(255,255,255,0.07)',
+            borderRadius: 14, display: 'flex', alignItems: 'center', gap: 12,
+          }}>
+            <FileText size={15} style={{ color: '#7B61FF', flexShrink: 0 }} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 10, fontWeight: 700, color: '#525252', letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: 3 }}>
+                PO Name
+              </div>
+              {poNameEditing ? (
+                <input
+                  autoFocus
+                  value={poNameTemp}
+                  onChange={e => setPoNameTemp(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      const trimmed = poNameTemp.trim();
+                      if (trimmed) {
+                        setPoName(trimmed);
+                        handleFieldUpdate(dbId, '_po_name', trimmed);
+                      }
+                      setPoNameEditing(false);
+                    }
+                    if (e.key === 'Escape') setPoNameEditing(false);
+                  }}
+                  style={{
+                    background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(123,97,255,0.4)',
+                    borderRadius: 8, color: '#fff', fontSize: 14, fontWeight: 600,
+                    padding: '4px 10px', width: '100%', outline: 'none', boxSizing: 'border-box',
+                  }}
+                />
+              ) : (
+                <div style={{ fontSize: 14, fontWeight: 600, color: '#e5e5e5', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {poName || file.name}
+                </div>
+              )}
+            </div>
+            {poNameEditing ? (
+              <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                <button
+                  onClick={() => {
+                    const trimmed = poNameTemp.trim();
+                    if (trimmed) {
+                      setPoName(trimmed);
+                      handleFieldUpdate(dbId, '_po_name', trimmed);
+                    }
+                    setPoNameEditing(false);
+                  }}
+                  style={{ width: 28, height: 28, borderRadius: 7, background: 'rgba(123,97,255,0.15)', border: '1px solid rgba(123,97,255,0.4)', color: '#7B61FF', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                ><Check size={13} /></button>
+                <button
+                  onClick={() => setPoNameEditing(false)}
+                  style={{ width: 28, height: 28, borderRadius: 7, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', color: '#737373', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                ><X size={13} /></button>
+              </div>
+            ) : (
+              <button
+                onClick={() => { setPoNameTemp(poName || file.name); setPoNameEditing(true); }}
+                style={{ width: 28, height: 28, borderRadius: 7, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', color: '#525252', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, transition: 'all 0.15s' }}
+                onMouseEnter={e => { e.currentTarget.style.background='rgba(123,97,255,0.12)'; e.currentTarget.style.color='#7B61FF'; e.currentTarget.style.borderColor='rgba(123,97,255,0.4)'; }}
+                onMouseLeave={e => { e.currentTarget.style.background='rgba(255,255,255,0.03)'; e.currentTarget.style.color='#525252'; e.currentTarget.style.borderColor='rgba(255,255,255,0.07)'; }}
+              ><Edit2 size={13} /></button>
+            )}
+          </div>
+        )}
 
         <div style={{ flex: 1 }}>
           {activeTab === 'calendar' && (
