@@ -109,10 +109,48 @@ const App = () => {
             }
           };
         });
-        fetchHistory(); // sidebar updates immediately after expiry date edits
+        fetchHistory(); 
       }
     } catch (err) {
       console.error("Network error during update", err);
+    }
+  };
+
+  const handleStatusChange = async (id, newStatus) => {
+    try {
+      const res = await fetch(`http://localhost:8000/api/pos/${id}/status`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: newStatus })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setResult(prev => ({
+          ...prev,
+          _meta: { ...prev._meta, status: data.new_status, actions_history: data.actions_history }
+        }));
+        fetchHistory();
+      }
+    } catch (err) {
+      console.error("Failed to update status", err);
+    }
+  };
+  const handleAddNote = async (id, noteText) => {
+    try {
+      const res = await fetch(`http://localhost:8000/api/pos/${id}/notes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: noteText })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setResult(prev => ({
+          ...prev,
+          _meta: { ...prev._meta, actions_history: data.actions_history }
+        }));
+      }
+    } catch (err) {
+      console.error("Failed to add note", err);
     }
   };
 
@@ -240,6 +278,8 @@ const App = () => {
               setActiveSource={setActiveSource}
               dbId={dbId}
               onUpdate={handleFieldUpdate}
+              onStatusChange={handleStatusChange}
+              onAddNote={handleAddNote}
               customFields={customFields}
               scrollToField={scrollToField}
               onScrollToFieldDone={() => setScrollToField(null)}

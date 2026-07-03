@@ -5,6 +5,20 @@ import { FileText, Trash2, Search, Calendar, Hash, Building, AlertTriangle, Chec
 import { parseAiDate, getDaysLeft, getDeadlineColor } from '../utils/helpers.js';
 
 const StatusPill = ({ daysLeft, hasDate }) => {
+  if (status === 'Closed') {
+    return (
+      <span style={{
+        display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10.5,
+        background: 'rgba(255, 255, 255, 0.05)', color: 'rgba(255, 255, 255, 0.4)',
+        padding: '3px 10px', borderRadius: '99px', fontWeight: 600,
+        border: '1px solid rgba(255, 255, 255, 0.08)',
+        boxShadow: '0 2px 6px rgba(0,0,0,0.1)'
+      }}>
+        <CheckCircle size={10} /> Closed
+      </span>
+    );
+  }
+
   if (!hasDate) {
     return (
       <span style={{
@@ -205,8 +219,9 @@ const AllPOsView = ({ history, onLoadPO, onDeletePO }) => {
 
                 {/* Status indicator */}
                 <div>
-                  <StatusPill daysLeft={po.daysLeft} hasDate={po.hasDate} />
+                  <StatusPill daysLeft={po.daysLeft} hasDate={po.hasDate} status={po.status} />
                 </div>
+
 
                 {/* Delete trigger */}
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>

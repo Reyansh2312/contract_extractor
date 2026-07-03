@@ -28,6 +28,13 @@ class PurchaseOrderRecord(Base):
     # Audit Trail for manual overrides
     edit_history = Column(JSON, default=list)
     
+    # 🆕 Actions History (Uploads, Notes, Status Changes)
+    actions_history = Column(JSON, default=list)
+
+   
+    status = Column(String, default="Open") 
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    
     # 🆕 Dynamic custom fields — keyed by field.key → {value, source_quote}
     custom_fields = Column(JSON, default=dict)
 

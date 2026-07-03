@@ -15,6 +15,8 @@ from typing import Optional
 from database.connection import engine, Base, get_db
 from database.models import PurchaseOrderRecord
 
+class ActionNotePayload(BaseModel):
+    note: str
 from extractor.ingestion import extract_and_chunk_pdf
 from extractor.extraction import extract_contract_profile_with_combined_pipeline
 
@@ -151,6 +153,12 @@ def run_pipeline_task(task_id: str, file_path: str, run_deep: bool, filename: st
         if deep_analysis:
             initial_custom_fields["_deep_analysis"] = deep_analysis
 
+        initial_actions = [{
+            "timestamp": datetime.utcnow().isoformat(),
+            "action_type": "Uploaded",
+            "description": f"Document processed via {'Deep Analysis' if run_deep else 'Primary Fields'} pipeline."
+        }]
+
         db_record = PurchaseOrderRecord(
             filename=filename,
             file_hash=file_hash,
@@ -167,7 +175,8 @@ def run_pipeline_task(task_id: str, file_path: str, run_deep: bool, filename: st
             line_items=get_val("line_items"),
             source_quotes=quotes_dict,
             custom_fields=initial_custom_fields,
-            status="Pending Review"
+            actions_history=initial_actions,
+            status="Open"
         )
         
         db_session.add(db_record)
@@ -259,6 +268,7 @@ async def process_contract_profile(
     return {"task_id": task_id}
 
 
+
 # ═══════════════════════════════════════════════════════════════════════════
 #  ROUTES — PO history / CRUD
 # ═══════════════════════════════════════════════════════════════════════════
@@ -337,11 +347,20 @@ async def get_po_details(po_id: int, db: Session = Depends(get_db)):
     record = db.query(PurchaseOrderRecord).filter(PurchaseOrderRecord.id == po_id).first()
     if not record:
         raise HTTPException(status_code=404, detail="PO not found")
+    
+    profile = _build_profile_from_record(record)
+    profile["_meta"] = {
+        "status": record.status or "Open",
+        "actions_history": record.actions_history or []
+    }
+    
     return {
         "filename":          record.filename,
         "db_id":             record.id,
-        "extraction_result": {"status": "success", "profile": _build_profile_from_record(record)}
+        "extraction_result": {"status": "success", "profile": profile}
     }
+
+
 
 
 @app.delete("/api/pos/{po_id}")
@@ -357,6 +376,31 @@ async def delete_purchase_order(po_id: int, db: Session = Depends(get_db)):
     db.delete(record)
     db.commit()
     return {"status": "success", "message": f"PO {po_id} deleted successfully"}
+
+class StatusUpdatePayload(BaseModel):
+    status: str
+
+@app.patch("/api/pos/{po_id}/status")
+async def update_po_status(po_id: int, payload: StatusUpdatePayload, db: Session = Depends(get_db)):
+    record = db.query(PurchaseOrderRecord).filter(PurchaseOrderRecord.id == po_id).first()
+    if not record:
+        raise HTTPException(status_code=404, detail="PO not found")
+    
+    old_status = record.status or "Open"
+    record.status = payload.status
+    
+    history = record.actions_history or []
+    history.insert(0, {
+        "timestamp": datetime.utcnow().isoformat(),
+        "action_type": "Status Change",
+        "description": f"Status changed from {old_status} to {payload.status}"
+    })
+    record.actions_history = history
+    from sqlalchemy.orm.attributes import flag_modified
+    flag_modified(record, "actions_history")
+    db.commit()
+    return {"status": "success", "new_status": record.status, "actions_history": record.actions_history}
+
 
 
 @app.patch("/api/pos/{po_id}/field")
@@ -399,6 +443,7 @@ async def update_po_field(po_id: int, payload: dict, db: Session = Depends(get_d
 
     db.commit()
     return {"status": "success", "message": f"{field} updated"}
+
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -636,3 +681,21 @@ async def delete_custom_field(field_key: str, db: Session = Depends(get_db)):
             flag_modified(record, "custom_fields")
     db.commit()
     return {"status": "deleted", "key": field_key}
+# Route to add a note
+@app.post("/api/pos/{po_id}/notes")
+async def add_po_note(po_id: int, payload: ActionNotePayload, db: Session = Depends(get_db)):
+    record = db.query(PurchaseOrderRecord).filter(PurchaseOrderRecord.id == po_id).first()
+    if not record:
+        raise HTTPException(status_code=404, detail="PO not found")
+    
+    history = record.actions_history or []
+    history.insert(0, {
+        "timestamp": datetime.utcnow().isoformat(),
+        "action_type": "Manual Note",
+        "description": payload.note
+    })
+    record.actions_history = history
+    from sqlalchemy.orm.attributes import flag_modified
+    flag_modified(record, "actions_history")
+    db.commit()
+    return {"status": "success", "actions_history": record.actions_history}

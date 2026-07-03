@@ -5,3 +5,5 @@ venv/
 contract_cache.json
 temp_uploads/
 test_contracts/
+document_storage/
+data/po_database.db

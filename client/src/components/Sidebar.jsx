@@ -8,7 +8,7 @@ import { parseAiDate, getDaysLeft, getDeadlineColor } from '../utils/helpers.js'
 const DeadlineCard = ({ po, onLoadPO, onDeletePO }) => {
   const [hovered, setHovered] = useState(false);
   const color = getDeadlineColor(po.daysLeft);
-
+  const isClosed = po.status === 'Closed';
   return (
     <motion.div
       onClick={() => onLoadPO(po.id)}
@@ -21,17 +21,19 @@ const DeadlineCard = ({ po, onLoadPO, onDeletePO }) => {
         padding: '11px 12px 11px 14px', borderRadius: 12,
         cursor: 'pointer', position: 'relative', overflow: 'hidden',
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        borderLeft: `3px solid ${color}`,
+        borderLeft: `3px solid ${isClosed ? '#71717a' : color}`,
       }}
     >
       <div style={{ flex: 1, minWidth: 0, paddingLeft: 4 }}>
-        <div style={{ fontSize: 13, fontWeight: 700, color: '#ffffff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <div style={{ fontSize: 13, fontWeight: 700, color: isClosed ? 'rgba(255,255,255,0.5)' : '#ffffff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textDecoration: isClosed ? 'line-through' : 'none' }}>
           {po.po_number || po.filename}
         </div>
-        <div style={{ fontSize: 11, marginTop: 3, fontWeight: 700, color }}>
-          {po.daysLeft < 0
-            ? `Expired ${Math.abs(po.daysLeft)}d ago`
-            : `Expires in ${po.daysLeft}d`}
+        <div style={{ fontSize: 11, marginTop: 3, fontWeight: 700, color: isClosed ? '#a1a1aa' : color }}>
+          {isClosed 
+            ? 'Closed' 
+            : (po.daysLeft < 0
+                ? `Expired ${Math.abs(po.daysLeft)}d ago`
+                : `Expires in ${po.daysLeft}d`)}
         </div>
       </div>
 
@@ -156,7 +158,7 @@ const Sidebar = ({ history, onNewUpload, onLoadPO, onDeletePO }) => {
                 <UploadCloud size={20} color="#7B61FF" />
               </div>
               <div style={{ fontSize: 12.5, fontWeight: 600, color: 'rgba(255, 255, 255, 0.5)', lineHeight: 1.5 }}>
-                No exiries detected
+                No expiries detected
               </div>
               <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.35)', marginTop: 5, lineHeight: 1.7 }}>
                 Upload a PO, or manually<br />edit the Lapse / Expiry
@@ -164,24 +166,25 @@ const Sidebar = ({ history, onNewUpload, onLoadPO, onDeletePO }) => {
             </div>
           )
         ) : (
-          upcomingDeadlines.map(po => (
-            collapsed ? (
+          upcomingDeadlines.map(po => {
+            const isClosed = po.status === 'Closed';
+            return collapsed ? (
               <motion.button
                 key={po.id}
                 onClick={() => onLoadPO(po.id)}
                 whileHover={{ scale: 1.25 }}
-                title={`${po.po_number || po.filename} · ${po.daysLeft < 0 ? `Expired ${Math.abs(po.daysLeft)}d ago` : `${po.daysLeft}d left`}`}
+                title={`${po.po_number || po.filename} · ${isClosed ? 'Closed' : (po.daysLeft < 0 ? `Expired ${Math.abs(po.daysLeft)}d ago` : `${po.daysLeft}d left`)}`}
                 style={{
                   width: 12, height: 12, borderRadius: '50%', flexShrink: 0,
-                  background: getDeadlineColor(po.daysLeft),
+                  background: isClosed ? '#71717a' : getDeadlineColor(po.daysLeft),
                   border: 'none', cursor: 'pointer', padding: 0, margin: '6px auto',
-                  boxShadow: `0 0 8px ${getDeadlineColor(po.daysLeft)}`,
+                  boxShadow: `0 0 8px ${isClosed ? 'transparent' : getDeadlineColor(po.daysLeft)}`,
                 }}
               />
             ) : (
               <DeadlineCard key={po.id} po={po} onLoadPO={onLoadPO} onDeletePO={onDeletePO} />
             )
-          ))
+          })
         )}
       </div>
     </motion.aside>
