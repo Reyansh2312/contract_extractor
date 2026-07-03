@@ -316,13 +316,21 @@ async def process_contract_profile(
 @app.get("/api/pos")
 async def get_po_history(db: Session = Depends(get_db)):
     records = db.query(PurchaseOrderRecord).order_by(PurchaseOrderRecord.created_at.desc()).all()
+    def _missing(r):
+        key_fields = [r.po_number, r.vendor_name, r.effective_date, r.lapse_expiry_date, r.total_value]
+        return any(not f or str(f).lower() in ("not_found", "none", "null", "n/a") for f in key_fields)
     return [
         {
-            "id":               r.id,
-            "filename":         r.filename,
-            "status":           r.status,
-            "po_number":        r.po_number,
-            "lapse_expiry_date": r.lapse_expiry_date
+            "id":                r.id,
+            "filename":          r.filename,
+            "status":            r.status,
+            "po_number":         r.po_number,
+            "vendor_name":       r.vendor_name,
+            "effective_date":    r.effective_date,
+            "lapse_expiry_date": r.lapse_expiry_date,
+            "total_value":       r.total_value,
+            "has_missing_fields": _missing(r),
+            "actions_history":   r.actions_history or [],
         }
         for r in records
     ]
