@@ -4,7 +4,7 @@ import { motion } from 'framer-motion';
 import { FileText, Trash2, Search, Calendar, Hash, Building, AlertTriangle, CheckCircle, Clock } from 'lucide-react';
 import { parseAiDate, getDaysLeft, getDeadlineColor } from '../utils/helpers.js';
 
-const StatusPill = ({ daysLeft, hasDate }) => {
+const StatusPill = ({ status, daysLeft, hasDate }) => {
   if (status === 'Closed') {
     return (
       <span style={{

@@ -96,18 +96,6 @@ const App = () => {
           const oldVal = prev[field]?.value;
           const currentHistory = prev[field]?.history || [];
           
-          const newActionLogEntry = {
-            action_type: 'MANUAL_EDIT',
-            description: `User manually updated ${field}`,
-            field: field,
-            old_value: oldVal,
-            new_value: value,
-            reason: reason,
-            timestamp: new Date().toISOString()
-          };
-
-          const currentActionLog = prev.action_log || [];
-
           return {
             ...prev,
             [field]: {
@@ -118,14 +106,98 @@ const App = () => {
                 new_value: value,
                 timestamp: new Date().toISOString()
               }]
-            },
-            action_log: [newActionLogEntry, ...currentActionLog]
+            }
+            // Removed the action_history update logic here. Field edits stay purely at the field level.
           };
         });
         fetchHistory(); 
       }
     } catch (err) {
       console.error("Network error during update", err);
+    }
+  };
+
+  const handleStatusChange = async (id, newStatus) => {
+    try {
+      const res = await fetch(`http://localhost:8000/api/pos/${id}/status`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: newStatus })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setResult(prev => ({
+          ...prev,
+          _meta: { ...prev._meta, status: data.new_status, actions_history: data.actions_history }
+        }));
+        fetchHistory();
+      }
+    } catch (err) {
+      console.error("Failed to update status", err);
+    }
+  };
+
+  const handleAddNote = async (id, noteText) => {
+    try {
+      const res = await fetch(`http://localhost:8000/api/pos/${id}/notes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: noteText })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setResult(prev => ({
+          ...prev,
+          _meta: { ...prev._meta, actions_history: data.actions_history }
+        }));
+      }
+    } catch (err) {
+      console.error("Failed to add note", err);
+    }
+  };
+
+  const handleAddCustomDate = async (id, date, description) => {
+    if (!id) return;
+    try {
+      const res = await fetch(`http://localhost:8000/api/pos/${id}/custom-dates`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date, description })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        // Keep the currently loaded PO's result in sync if it's the one being edited
+        if (dbId === id) {
+          setResult(prev => prev ? ({
+            ...prev,
+            _custom_dates: data.custom_dates,
+            _meta: { ...prev._meta, actions_history: data.actions_history }
+          }) : prev);
+        }
+        fetchHistory();
+      }
+      return res.ok;
+    } catch (err) {
+      console.error("Failed to add custom date", err);
+      return false;
+    }
+  };
+
+  const handleDeleteCustomDate = async (id, customDateId) => {
+    if (!id) return;
+    try {
+      const res = await fetch(`http://localhost:8000/api/pos/${id}/custom-dates/${customDateId}`, {
+        method: 'DELETE'
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (dbId === id) {
+          setResult(prev => prev ? ({ ...prev, _custom_dates: data.custom_dates }) : prev);
+        }
+        fetchHistory();
+      }
+    } catch (err) {
+      console.error("Failed to delete custom date", err);
     }
   };
 
@@ -229,7 +301,6 @@ const App = () => {
               <button 
                 key={id} 
                 onClick={() => {
-                  // If the user clicks "Extraction", clear out the old data to show the fresh upload screen
                   if (id === 'extraction') {
                     setResult(null);
                     setFile(null);
@@ -248,7 +319,11 @@ const App = () => {
 
         <div style={{ flex: 1 }}>
           {activeTab === 'calendar' && (
-            <CalendarView onSelectEvent={loadPastPO} />
+            <CalendarView
+              onSelectEvent={loadPastPO}
+              poList={history}
+              onAddCustomDate={handleAddCustomDate}
+            />
           )}
           {activeTab === 'all' && (
             <AllPOsView
@@ -258,7 +333,6 @@ const App = () => {
             />
           )}
           
-          {/* Both New Uploads and PO Details use the ExtractionView component, just in different states */}
           {(activeTab === 'extraction' || activeTab === 'details') && (
             <ExtractionView
               file={file}
@@ -271,6 +345,10 @@ const App = () => {
               setActiveSource={setActiveSource}
               dbId={dbId}
               onUpdate={handleFieldUpdate}
+              onStatusChange={handleStatusChange}
+              onAddNote={handleAddNote}
+              onAddCustomDate={handleAddCustomDate}
+              onDeleteCustomDate={handleDeleteCustomDate}
               customFields={customFields}
               scrollToField={scrollToField}
               onScrollToFieldDone={() => setScrollToField(null)}

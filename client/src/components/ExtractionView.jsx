@@ -5,7 +5,7 @@ import {
   UploadCloud, Hash, Building, MapPin, Clock, AlertTriangle,
   DollarSign, Shield, List, Edit3, FileText, Sparkles, Check, X,
   Edit2, History, ChevronDown, ChevronUp, Calendar, Zap, ArrowRight, Save, RefreshCw,
-  MessageSquare, Lock, Unlock, Send
+  MessageSquare, Lock, Unlock, Send, Star, Trash2, Plus
 } from 'lucide-react';
 
 // ── TIME MATH HELPERS ──────────────────────────────────────────────────────
@@ -350,11 +350,12 @@ const Card = ({ title, icon, children }) => (
   </motion.section>
 );
 
-const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection, setActiveSource, dbId, onUpdate, onStatusChange, onAddNote, customFields = [], scrollToField = null, onScrollToFieldDone = () => {}, loadPastPO }) => {
+const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection, setActiveSource, dbId, onUpdate, onStatusChange, onAddNote, onAddCustomDate, onDeleteCustomDate, customFields = [], scrollToField = null, onScrollToFieldDone = () => {}, loadPastPO }) => {
   const deepAnalysis = result?._deep_analysis || null;
   const meta = result?._meta || { status: 'Open', actions_history: [] };
   const currentStatus = meta.status || 'Open';
   const actionsHistory = meta.actions_history || [];
+  const customDates = result?._custom_dates || [];
 
   const hasRawFields = deepAnalysis?.raw_fields && Object.keys(deepAnalysis.raw_fields).length > 0;
   const hasAnomalies = deepAnalysis?.anomalies && deepAnalysis.anomalies.length > 0;
@@ -365,6 +366,9 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
   const [savingIdx, setSavingIdx] = useState(null);
   const [noteInput, setNoteInput] = useState("");
   const [isHistoryExpanded, setIsHistoryExpanded] = useState(false);
+  const [newCustomDate, setNewCustomDate] = useState("");
+  const [newCustomDesc, setNewCustomDesc] = useState("");
+  const [savingCustomDate, setSavingCustomDate] = useState(false);
   
   // Pipeline specific state
   const [extractionMode, setExtractionMode] = useState('primary'); 
@@ -376,7 +380,9 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
   // Scroll logic
   useEffect(() => {
     if (!scrollToField || !result) return;
-    const elId = scrollToField.startsWith('deadline_') ? scrollToField : `field-row-${scrollToField}`;
+    const elId = (scrollToField.startsWith('deadline_') || scrollToField.startsWith('custom_'))
+      ? scrollToField
+      : `field-row-${scrollToField}`;
     const el = document.getElementById(elId);
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -438,6 +444,20 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
   };
 
   // ── FULL PIPELINE RUN & POLLING (SEAMLESS) ──
+  const handleSaveCustomDate = async () => {
+    if (!newCustomDate || !newCustomDesc.trim() || !onAddCustomDate) return;
+    setSavingCustomDate(true);
+    try {
+      await onAddCustomDate(dbId, newCustomDate, newCustomDesc.trim());
+      setNewCustomDate("");
+      setNewCustomDesc("");
+    } catch (e) {
+      console.error("Failed to save custom date:", e);
+    } finally {
+      setSavingCustomDate(false);
+    }
+  };
+
   const runPipeline = async () => {
     if (!file) return;
     setIsProcessing(true);
@@ -648,7 +668,7 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
                     disabled={!noteInput.trim()}
                     className="mac-btn-primary flex items-center gap-2 px-5 disabled:opacity-50"
                   >
-                    <Send size={15} /> Save Event
+                    <Send size={15} /> Save Note
                   </button>
                 </div>
 
@@ -659,8 +679,8 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
                       {/* 1. Render Most Recent Action (Index 0) */}
                       <div className="relative pb-6 last:pb-0">
                         <div className="absolute -left-[31px] top-1 w-3 h-3 rounded-full bg-blue-500/20 border-2 border-blue-400" />
-                        <div className="text-[10px] text-zinc-500 font-mono mb-1">
-                          {new Date(actionsHistory[0].timestamp).toLocaleString()}
+                        <div className="text-[14px] text-white-500 font-mono mb-1">
+                          {new Date(actionsHistory[0].timestamp + (actionsHistory[0].timestamp.endsWith('Z') ? '' : 'Z')).toLocaleString('en-IN')}
                         </div>
                         <div className="flex items-center gap-2 mb-1.5">
                           <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-white/5 text-zinc-300 border border-white/10">
@@ -689,7 +709,7 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
                         <div key={i} className="relative pb-6 last:pb-0">
                           <div className="absolute -left-[31px] top-1 w-3 h-3 rounded-full bg-blue-500/20 border-2 border-blue-400 opacity-50" />
                           <div className="text-[10px] text-zinc-500 font-mono mb-1">
-                            {new Date(act.timestamp).toLocaleString()}
+                            {new Date(act.timestamp + (act.timestamp.endsWith('Z') ? '' : 'Z')).toLocaleString('en-IN')}
                           </div>
                           <div className="flex items-center gap-2 mb-1.5">
                             <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-white/5 text-zinc-300 border border-white/10 opacity-80">
@@ -807,6 +827,83 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
             </Card>
           </div>
 
+          {/* ── FEATURE 3: CUSTOM CALENDAR DATES ── */}
+          <div className="xl:col-span-2">
+            <Card title="Custom Dates" icon={<Star size={13} className="text-yellow-400"/>}>
+              <div className="p-4 flex flex-col gap-3">
+
+                {/* Add new custom date */}
+                <div className="flex gap-3 items-end p-3 rounded-xl bg-white/[0.01] border border-white/[0.05]">
+                  <div className="flex flex-col gap-1" style={{ width: 160 }}>
+                    <label className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">Date</label>
+                    <input
+                      type="date"
+                      value={newCustomDate}
+                      onChange={(e) => setNewCustomDate(e.target.value)}
+                      className="mac-glass-input"
+                      style={{ colorScheme: 'dark', padding: '6px 10px', fontSize: 12, minHeight: 'unset' }}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1 flex-1">
+                    <label className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">Description</label>
+                    <input
+                      type="text"
+                      value={newCustomDesc}
+                      onChange={(e) => setNewCustomDesc(e.target.value)}
+                      placeholder="e.g. Follow up call with vendor"
+                      className="mac-glass-input"
+                      style={{ padding: '6px 10px', fontSize: 12, minHeight: 'unset' }}
+                      onKeyDown={(e) => { if (e.key === 'Enter') handleSaveCustomDate(); }}
+                    />
+                  </div>
+                  <button
+                    onClick={handleSaveCustomDate}
+                    disabled={!newCustomDate || !newCustomDesc.trim() || savingCustomDate}
+                    className="mac-btn-primary flex items-center gap-1.5 px-4 disabled:opacity-50"
+                    style={{ minHeight: 34, fontSize: 12 }}
+                  >
+                    {savingCustomDate ? <RefreshCw size={13} className="animate-spin" /> : <Plus size={13} />}
+                    Add
+                  </button>
+                </div>
+
+                {/* List of existing custom dates */}
+                {customDates.length > 0 ? (
+                  customDates
+                    .slice()
+                    .sort((a, b) => new Date(a.date) - new Date(b.date))
+                    .map((cd) => (
+                      <div
+                        key={cd.id}
+                        id={`custom_${cd.id}`}
+                        className="rounded-xl border p-3.5 flex items-center gap-3"
+                        style={{ borderColor: 'rgba(212,175,55,0.3)', background: 'rgba(212,175,55,0.06)' }}
+                      >
+                        <Star size={15} style={{ color: '#d4af37', flexShrink: 0 }} />
+                        <div className="text-xs font-mono px-2 py-1 rounded-md" style={{ background: 'rgba(212,175,55,0.15)', color: '#d4af37', border: '1px solid rgba(212,175,55,0.25)' }}>
+                          {cd.date}
+                        </div>
+                        <div className="text-sm text-zinc-200 flex-1">{cd.description}</div>
+                        <button
+                          onClick={() => onDeleteCustomDate && onDeleteCustomDate(dbId, cd.id)}
+                          title="Remove custom date"
+                          style={{
+                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            width: 26, height: 26, borderRadius: 6, background: 'rgba(255,255,255,0.05)',
+                            border: '1px solid rgba(255,255,255,0.1)', color: '#a1a1aa', cursor: 'pointer', flexShrink: 0
+                          }}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    ))
+                ) : (
+                  <div className="text-sm text-zinc-500 italic px-1">No custom dates added yet. These are dates you want to track that aren't extracted by the pipeline — they'll also show up on the calendar in gold.</div>
+                )}
+              </div>
+            </Card>
+          </div>
+
           {/* ── DEADLINES CARD WITH INTERACTIVE CALCULATOR (RENDERED BEFORE ANOMALIES) ── */}
           {hasDeadlines && (
             <div className="xl:col-span-2">
@@ -838,7 +935,7 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
                               {dl.trigger_date && (
                                 <span className="text-[10px] text-zinc-500" title="Trigger date used to calculate this">
                                   from {dl.trigger_date}
-                                </span>
+                                 </span>
                               )}
                               <div className="text-xs font-mono px-2 py-1 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 shadow-[inset_0_0_0_1px_rgba(16,185,129,0.1)]">
                                 {dl.computed_date}

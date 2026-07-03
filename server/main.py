@@ -91,6 +91,8 @@ def _build_profile_from_record(record: PurchaseOrderRecord) -> dict:
     if "_deep_analysis" in custom_data:
         profile["_deep_analysis"] = custom_data["_deep_analysis"]
 
+    profile["_custom_dates"] = custom_data.get("_custom_dates", [])
+
     custom_schema = _load_schema()
     for cf in custom_schema:
         k = cf["key"]
@@ -337,6 +339,17 @@ async def get_calendar_events(db: Session = Depends(get_db)):
                     "label": f"{dl.get('label') or 'Deadline'} — {label_base}",
                     "date": dl["computed_date"],
                     "source": source_cat,
+                })
+
+        # 🆕 Custom user-added dates — always distinguished with the "custom" source
+        custom_dates = (r.custom_fields or {}).get("_custom_dates", []) or []
+        for cd in custom_dates:
+            if _is_real_date(cd.get("date")):
+                events.append({
+                    "po_id": r.id, "field_key": f"custom_{cd.get('id')}",
+                    "label": f"{cd.get('description') or 'Custom Date'} — {label_base}",
+                    "date": cd["date"],
+                    "source": "custom",
                 })
 
     return events
@@ -681,6 +694,79 @@ async def delete_custom_field(field_key: str, db: Session = Depends(get_db)):
             flag_modified(record, "custom_fields")
     db.commit()
     return {"status": "deleted", "key": field_key}
+# ═══════════════════════════════════════════════════════════════════════════
+#  ROUTES — Custom Calendar Dates (user-tracked, non-extracted dates)
+# ═══════════════════════════════════════════════════════════════════════════
+class CustomDatePayload(BaseModel):
+    date: str
+    description: str
+
+
+@app.post("/api/pos/{po_id}/custom-dates")
+async def add_custom_date(po_id: int, payload: CustomDatePayload, db: Session = Depends(get_db)):
+    """Adds a user-tracked custom date to a PO. Works identically whether triggered
+    from the PO details view or from the calendar's 'click a date' modal — both
+    write to the same record, so the entry immediately shows up in both places."""
+    record = db.query(PurchaseOrderRecord).filter(PurchaseOrderRecord.id == po_id).first()
+    if not record:
+        raise HTTPException(status_code=404, detail="PO not found")
+    if not payload.date or not payload.description:
+        raise HTTPException(status_code=400, detail="Both date and description are required.")
+
+    from sqlalchemy.orm.attributes import flag_modified
+    custom = record.custom_fields or {}
+    custom_dates = custom.get("_custom_dates", [])
+
+    new_entry = {
+        "id": uuid.uuid4().hex,
+        "date": payload.date,
+        "description": payload.description,
+        "created_at": datetime.utcnow().isoformat(),
+    }
+    custom_dates.append(new_entry)
+    custom["_custom_dates"] = custom_dates
+    record.custom_fields = custom
+    flag_modified(record, "custom_fields")
+
+    history = record.actions_history or []
+    history.insert(0, {
+        "timestamp": datetime.utcnow().isoformat(),
+        "action_type": "Custom Date Added",
+        "description": f"{payload.description} — {payload.date}"
+    })
+    record.actions_history = history
+    flag_modified(record, "actions_history")
+
+    db.commit()
+    return {
+        "status": "success",
+        "entry": new_entry,
+        "custom_dates": custom_dates,
+        "actions_history": record.actions_history,
+    }
+
+
+@app.delete("/api/pos/{po_id}/custom-dates/{custom_date_id}")
+async def delete_custom_date(po_id: int, custom_date_id: str, db: Session = Depends(get_db)):
+    record = db.query(PurchaseOrderRecord).filter(PurchaseOrderRecord.id == po_id).first()
+    if not record:
+        raise HTTPException(status_code=404, detail="PO not found")
+
+    from sqlalchemy.orm.attributes import flag_modified
+    custom = record.custom_fields or {}
+    custom_dates = custom.get("_custom_dates", [])
+    before = len(custom_dates)
+    custom_dates = [d for d in custom_dates if d.get("id") != custom_date_id]
+    if len(custom_dates) == before:
+        raise HTTPException(status_code=404, detail="Custom date not found")
+
+    custom["_custom_dates"] = custom_dates
+    record.custom_fields = custom
+    flag_modified(record, "custom_fields")
+    db.commit()
+    return {"status": "success", "custom_dates": custom_dates}
+
+
 # Route to add a note
 @app.post("/api/pos/{po_id}/notes")
 async def add_po_note(po_id: int, payload: ActionNotePayload, db: Session = Depends(get_db)):
