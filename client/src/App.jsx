@@ -129,6 +129,7 @@ const App = () => {
               history: [...currentHistory, {
                 old_value: oldVal,
                 new_value: value,
+                reason: reason,
                 timestamp: new Date().toISOString()
               }]
             },

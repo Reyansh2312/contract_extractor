@@ -74,15 +74,22 @@ const ProfileRow = ({ icon, label, fieldKey, data, dbId, onUpdate, setActiveSour
             </div>
 
             {showHistory && hasHistory && (
-              <div style={{ marginTop: 10, padding: 12, borderRadius: 12, background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.06)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ marginTop: 10, padding: 12, borderRadius: 12, background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.06)', display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {historyLog.map((hist, i) => (
-                  <div key={i} style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.5)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-                    <span style={{ fontWeight: 650, display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      <span style={{ color: 'rgba(255,255,255,0.4)', textDecoration: 'line-through', fontWeight: 500 }}>{hist.old_value !== null && hist.old_value !== undefined ? `"${hist.old_value}"` : 'None'}</span>
-                      <span style={{ color: 'rgba(255,255,255,0.3)' }}>➔</span>
-                      <span style={{ color: '#4F8CFF' }}>"{hist.new_value}"</span>
-                    </span>
-                    <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.3)', flexShrink: 0 }}>{new Date(hist.timestamp).toLocaleDateString()}</span>
+                  <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: 3, paddingBottom: i < historyLog.length - 1 ? 10 : 0, borderBottom: i < historyLog.length - 1 ? '1px solid rgba(255,255,255,0.04)' : 'none' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                      <span style={{ fontSize: 11.5, fontWeight: 650, display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', color: 'rgba(255,255,255,0.5)' }}>
+                        <span style={{ color: 'rgba(255,255,255,0.35)', textDecoration: 'line-through', fontWeight: 500 }}>{hist.old_value !== null && hist.old_value !== undefined ? `"${hist.old_value}"` : 'None'}</span>
+                        <span style={{ color: 'rgba(255,255,255,0.25)' }}>➔</span>
+                        <span style={{ color: '#4F8CFF' }}>"{hist.new_value}"</span>
+                      </span>
+                      <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.3)', flexShrink: 0 }}>{new Date(hist.timestamp).toLocaleDateString()}</span>
+                    </div>
+                    {hist.reason && (
+                      <div style={{ fontSize: 11, color: 'rgba(251,191,36,0.75)', fontStyle: 'italic', paddingLeft: 2 }}>
+                        Reason: {hist.reason}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -170,15 +177,22 @@ const DateProfileRow = ({ icon, label, fieldKey, data, dbId, onUpdate, setActive
             </div>
 
             {showHistory && hasHistory && (
-              <div style={{ marginTop: 10, padding: 12, borderRadius: 12, background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.06)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ marginTop: 10, padding: 12, borderRadius: 12, background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.06)', display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {historyLog.map((hist, i) => (
-                  <div key={i} style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.5)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-                    <span style={{ fontWeight: 650, display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      <span style={{ color: 'rgba(255,255,255,0.4)', textDecoration: 'line-through', fontWeight: 500 }}>{hist.old_value !== null && hist.old_value !== undefined ? `"${hist.old_value}"` : 'None'}</span>
-                      <span style={{ color: 'rgba(255,255,255,0.3)' }}>➔</span>
-                      <span style={{ color: '#4F8CFF' }}>"{hist.new_value}"</span>
-                    </span>
-                    <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.3)', flexShrink: 0 }}>{new Date(hist.timestamp).toLocaleDateString()}</span>
+                  <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: 3, paddingBottom: i < historyLog.length - 1 ? 10 : 0, borderBottom: i < historyLog.length - 1 ? '1px solid rgba(255,255,255,0.04)' : 'none' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                      <span style={{ fontSize: 11.5, fontWeight: 650, display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', color: 'rgba(255,255,255,0.5)' }}>
+                        <span style={{ color: 'rgba(255,255,255,0.35)', textDecoration: 'line-through', fontWeight: 500 }}>{hist.old_value !== null && hist.old_value !== undefined ? `"${hist.old_value}"` : 'None'}</span>
+                        <span style={{ color: 'rgba(255,255,255,0.25)' }}>➔</span>
+                        <span style={{ color: '#4F8CFF' }}>"{hist.new_value}"</span>
+                      </span>
+                      <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.3)', flexShrink: 0 }}>{new Date(hist.timestamp).toLocaleDateString()}</span>
+                    </div>
+                    {hist.reason && (
+                      <div style={{ fontSize: 11, color: 'rgba(251,191,36,0.75)', fontStyle: 'italic', paddingLeft: 2 }}>
+                        Reason: {hist.reason}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -434,99 +448,6 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
                  </button>
                )}
             </div>
-          </div>
-
-          {/* ── ACTION HISTORY & NOTES (MOVED HERE & COLLAPSIBLE) ── */}
-          <div className="xl:col-span-2">
-            <Card title="PO Action History & Notes" icon={<History size={13} className="text-blue-400"/>}>
-              <div className="p-5 flex flex-col gap-5">
-                
-                {/* Add Note Input */}
-                <div className="flex gap-3">
-                  <input 
-                    type="text" 
-                    value={noteInput}
-                    onChange={(e) => setNoteInput(e.target.value)}
-                    placeholder="Add a manual note or update log..."
-                    className="mac-glass-input flex-1"
-                    style={{ minHeight: 42, padding: '0 16px' }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && noteInput.trim()) {
-                        onAddNote(dbId, noteInput.trim());
-                        setNoteInput("");
-                      }
-                    }}
-                  />
-                  <button 
-                    onClick={() => {
-                      if (noteInput.trim()) {
-                        onAddNote(dbId, noteInput.trim());
-                        setNoteInput("");
-                      }
-                    }}
-                    disabled={!noteInput.trim()}
-                    className="mac-btn-primary flex items-center gap-2 px-5 disabled:opacity-50"
-                  >
-                    <Send size={15} /> Save Note
-                  </button>
-                </div>
-
-                {/* Chronological Timeline */}
-                <div className="flex flex-col gap-0 border-l-2 border-white/5 ml-4 mt-2 pl-6 relative">
-                  {actionsHistory.length > 0 ? (
-                    <>
-                      {/* 1. Render Most Recent Action (Index 0) */}
-                      <div className="relative pb-6 last:pb-0">
-                        <div className="absolute -left-[31px] top-1 w-3 h-3 rounded-full bg-blue-500/20 border-2 border-blue-400" />
-                        <div className="text-[14px] text-white-500 font-mono mb-1">
-                          {new Date(actionsHistory[0].timestamp + (actionsHistory[0].timestamp.endsWith('Z') ? '' : 'Z')).toLocaleString('en-IN')}
-                        </div>
-                        <div className="flex items-center gap-2 mb-1.5">
-                          <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-white/5 text-zinc-300 border border-white/10">
-                            {actionsHistory[0].action_type}
-                          </span>
-                        </div>
-                        <div className="text-sm text-zinc-200 leading-relaxed bg-white/[0.02] p-3 rounded-xl border border-white/[0.05]">
-                          {actionsHistory[0].description}
-                        </div>
-                      </div>
-
-                      {/* 2. Toggle Button if more than 1 action exists */}
-                      {actionsHistory.length > 1 && (
-                        <button 
-                          onClick={() => setIsHistoryExpanded(!isHistoryExpanded)}
-                          className="flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 font-semibold mb-4 transition-colors bg-transparent border-none cursor-pointer p-0"
-                          style={{ outline: 'none' }}
-                        >
-                          {isHistoryExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                          {isHistoryExpanded ? "Collapse history" : `View ${actionsHistory.length - 1} earlier actions`}
-                        </button>
-                      )}
-
-                      {/* 3. Render Remaining Actions if Expanded */}
-                      {isHistoryExpanded && actionsHistory.slice(1).map((act, i) => (
-                        <div key={i} className="relative pb-6 last:pb-0">
-                          <div className="absolute -left-[31px] top-1 w-3 h-3 rounded-full bg-blue-500/20 border-2 border-blue-400 opacity-50" />
-                          <div className="text-[10px] text-zinc-500 font-mono mb-1">
-                            {new Date(act.timestamp + (act.timestamp.endsWith('Z') ? '' : 'Z')).toLocaleString('en-IN')}
-                          </div>
-                          <div className="flex items-center gap-2 mb-1.5">
-                            <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-white/5 text-zinc-300 border border-white/10 opacity-80">
-                              {act.action_type}
-                            </span>
-                          </div>
-                          <div className="text-sm text-zinc-400 leading-relaxed bg-white/[0.01] p-3 rounded-xl border border-white/[0.03]">
-                            {act.description}
-                          </div>
-                        </div>
-                      ))}
-                    </>
-                  ) : (
-                    <div className="text-sm text-zinc-500 italic pb-2">No actions recorded yet.</div>
-                  )}
-                </div>
-              </div>
-            </Card>
           </div>
 
           <Card title="Document Headers" icon={<FileText size={13} />}>
