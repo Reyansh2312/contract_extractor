@@ -1,6 +1,6 @@
 // src/App.jsx
 import React, { useState, useRef, useEffect } from 'react';
-import { Calendar as CalendarIcon, FileText, LayoutList, Settings2 } from 'lucide-react';
+import { Calendar as CalendarIcon, FileText, LayoutList, UploadCloud } from 'lucide-react';
 
 import Sidebar from './components/Sidebar';
 import CalendarView from './components/CalendarView';
@@ -43,7 +43,8 @@ const App = () => {
     setLoading(true);
     setResult(null);
     setActiveSource(null);
-    setActiveTab('extraction');
+    // ── ONLY SWITCH TO DETAILS ONCE RESULT IS FETCHING ──
+    setActiveTab('details');
     setScrollToField(null);
     try {
       const res = await fetch(`http://localhost:8000/api/pos/${id}`);
@@ -52,10 +53,8 @@ const App = () => {
       setFile({ name: data.filename });
       setDbId(data.db_id);
       
-      // Update sidebar history seamlessly without refreshing the page
       fetchHistory(); 
 
-      // Set after the new result has rendered so ExtractionView has the row to scroll to.
       if (fieldKey) setScrollToField(fieldKey);
     } catch (err) {
       setError("Failed to load PO details.");
@@ -71,12 +70,12 @@ const App = () => {
       const res = await fetch(`http://localhost:8000/api/pos/${id}`, { method: 'DELETE' });
       if (res.ok) {
         fetchHistory();
-        // If the deleted PO was currently open, reset the view
         if (dbId === id) {
           setResult(null);
           setFile(null);
           setActiveSource(null);
           setDbId(null);
+          setActiveTab('all'); // Go back to All POs if the current one is deleted
         }
       }
     } catch (err) {
@@ -84,18 +83,31 @@ const App = () => {
     }
   };
 
-  const handleFieldUpdate = async (id, field, value) => {
+  const handleFieldUpdate = async (id, field, value, reason = "") => {
     if (!id) return;
     try {
       const res = await fetch(`http://localhost:8000/api/pos/${id}/field`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ field, value })
+        body: JSON.stringify({ field, value, reason })
       });
       if (res.ok) {
         setResult(prev => {
-          const oldVal = prev[field].value;
-          const currentHistory = prev[field].history || [];
+          const oldVal = prev[field]?.value;
+          const currentHistory = prev[field]?.history || [];
+          
+          const newActionLogEntry = {
+            action_type: 'MANUAL_EDIT',
+            description: `User manually updated ${field}`,
+            field: field,
+            old_value: oldVal,
+            new_value: value,
+            reason: reason,
+            timestamp: new Date().toISOString()
+          };
+
+          const currentActionLog = prev.action_log || [];
+
           return {
             ...prev,
             [field]: {
@@ -106,51 +118,14 @@ const App = () => {
                 new_value: value,
                 timestamp: new Date().toISOString()
               }]
-            }
+            },
+            action_log: [newActionLogEntry, ...currentActionLog]
           };
         });
         fetchHistory(); 
       }
     } catch (err) {
       console.error("Network error during update", err);
-    }
-  };
-
-  const handleStatusChange = async (id, newStatus) => {
-    try {
-      const res = await fetch(`http://localhost:8000/api/pos/${id}/status`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: newStatus })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setResult(prev => ({
-          ...prev,
-          _meta: { ...prev._meta, status: data.new_status, actions_history: data.actions_history }
-        }));
-        fetchHistory();
-      }
-    } catch (err) {
-      console.error("Failed to update status", err);
-    }
-  };
-  const handleAddNote = async (id, noteText) => {
-    try {
-      const res = await fetch(`http://localhost:8000/api/pos/${id}/notes`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ note: noteText })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setResult(prev => ({
-          ...prev,
-          _meta: { ...prev._meta, actions_history: data.actions_history }
-        }));
-      }
-    } catch (err) {
-      console.error("Failed to add note", err);
     }
   };
 
@@ -183,15 +158,22 @@ const App = () => {
     setError(null);
     setResult(null);
     setActiveSource(null);
-    setActiveTab('extraction');
+    // ── KEEP USER ON EXTRACTION TAB DURING UPLOAD & PROCESSING ──
+    setActiveTab('extraction'); 
     setDbId(null);
   };
 
+  // ── DYNAMIC TABS LOGIC ──
   const TABS = [
-    { id: 'calendar',   label: 'Deadlines',  Icon: CalendarIcon },
-    { id: 'all',        label: 'All POs',    Icon: LayoutList   },
-    { id: 'extraction', label: 'Extraction', Icon: FileText     },
+    { id: 'calendar',   label: 'Deadlines',   Icon: CalendarIcon },
+    { id: 'all',        label: 'All POs',     Icon: LayoutList   },
+    { id: 'extraction', label: 'Extraction',  Icon: UploadCloud  },
   ];
+
+  // Only show the "PO Details" tab if a document is currently active
+  if (dbId || result) {
+    TABS.push({ id: 'details', label: 'PO Details', Icon: FileText });
+  }
 
   const tabBtn = (active) => ({
     display: 'flex', alignItems: 'center', gap: 6,
@@ -206,8 +188,6 @@ const App = () => {
 
   return (
     <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: '#0a0a0a', color: '#e5e5e5', fontFamily: 'system-ui, sans-serif' }}>
-
-      {/* Left sidebar */}
       <Sidebar
         history={history}
         onNewUpload={() => {
@@ -221,7 +201,6 @@ const App = () => {
         onDeletePO={handleDeletePO}
       />
 
-      {/* Main content — min-width prevents collapse when right sidebar opens */}
       <main style={{
         flex: 1, minWidth: 480,
         display: 'flex', flexDirection: 'column',
@@ -241,14 +220,26 @@ const App = () => {
             <p style={{ margin: 0, fontSize: 12.5, color: '#737373' }}>Enterprise Hybrid Pipeline</p>
           </div>
 
-          {/* Tab switcher */}
           <div style={{
             display: 'flex', gap: 3, borderRadius: 11,
             border: '1px solid rgba(255,255,255,0.06)',
             background: 'rgba(18,18,18,0.7)', padding: 4,
           }}>
             {TABS.map(({ id, label, Icon }) => (
-              <button key={id} onClick={() => setActiveTab(id)} style={tabBtn(activeTab === id)}>
+              <button 
+                key={id} 
+                onClick={() => {
+                  // If the user clicks "Extraction", clear out the old data to show the fresh upload screen
+                  if (id === 'extraction') {
+                    setResult(null);
+                    setFile(null);
+                    setDbId(null);
+                    setActiveSource(null);
+                  }
+                  setActiveTab(id);
+                }} 
+                style={tabBtn(activeTab === id)}
+              >
                 <Icon size={14} /> {label}
               </button>
             ))}
@@ -266,7 +257,9 @@ const App = () => {
               onDeletePO={handleDeletePO}
             />
           )}
-          {activeTab === 'extraction' && (
+          
+          {/* Both New Uploads and PO Details use the ExtractionView component, just in different states */}
+          {(activeTab === 'extraction' || activeTab === 'details') && (
             <ExtractionView
               file={file}
               loading={loading}
@@ -278,8 +271,6 @@ const App = () => {
               setActiveSource={setActiveSource}
               dbId={dbId}
               onUpdate={handleFieldUpdate}
-              onStatusChange={handleStatusChange}
-              onAddNote={handleAddNote}
               customFields={customFields}
               scrollToField={scrollToField}
               onScrollToFieldDone={() => setScrollToField(null)}
@@ -289,7 +280,6 @@ const App = () => {
         </div>
       </main>
 
-      {/* Right source sidebar — fixed overlay, never compresses main */}
       {activeSource && dbId && (
         <>
           <div
