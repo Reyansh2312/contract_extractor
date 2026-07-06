@@ -9,7 +9,6 @@ from google.genai import types
 from .models import run_groq_extraction, run_gemini_extraction
 from .config import FIELD_MODEL_MAP
 
-
 # ─────────────────────────────────────────────────────────────────────────────
 # REGEX FALLBACK HELPERS
 # ─────────────────────────────────────────────────────────────────────────────
@@ -70,7 +69,6 @@ def _extract_line_items_regex(text):
                 "source_quote": window[:150]
             })
     return items[:40]
-
 
 def _regex_fallback(field, all_text):
     """Fallback extraction using regex when AI returns not_found for a field."""
@@ -162,10 +160,8 @@ def _regex_fallback(field, all_text):
 
     return ""
 
-
 # ─────────────────────────────────────────────────────────────────────────────
 # DEEP ANALYSIS PROMPT (Second Gemini Pass)
-# Returns deadlines, anomalies, raw_fields, metadata for dynamic storage
 # ─────────────────────────────────────────────────────────────────────────────
 
 DEEP_ANALYSIS_PROMPT = """You are a contract analyst extracting structured information from a Purchase Order (PO) document.
@@ -271,7 +267,6 @@ Document Text:
 {combined_context}
 """
 
-
 PAYMENT_SCHEDULE_PROMPT = """You are a contract analyst extracting the complete payment schedule from a Purchase Order (PO) document.
 
 Follow these steps in order. Do not skip steps.
@@ -369,7 +364,6 @@ RULES:
 Document Text:
 {combined_context}
 """
-
 
 def _run_payment_schedule(combined_context: str) -> dict:
     """
@@ -511,7 +505,6 @@ def _run_deep_analysis(combined_context: str) -> dict:
         print(f"  ⚠️ Deep analysis failed: {data}")
         return {}
 
-
 # ─────────────────────────────────────────────────────────────────────────────
 # MAIN PIPELINE
 # ─────────────────────────────────────────────────────────────────────────────
@@ -555,6 +548,8 @@ def extract_contract_profile_with_combined_pipeline(chunks, filename, run_deep_a
     gemini_schema = types.Schema(
         type=types.Type.OBJECT,
         properties={
+            "po_name":                 get_field_schema("Short, descriptive human-readable name for this PO (e.g. 'Airbus Supply Agreement - March 2025'). Do not use filenames."),
+            "po_description":          get_field_schema("A 1-2 sentence plain language summary of the agreement, between whom, and its primary purpose."),
             "po_number":               get_field_schema("PO Number"),
             "vendor_name":             get_field_schema("Vendor Name"),
             "vendor_contact_address":  get_field_schema("VENDOR address only. EXCLUDE buyer details."),
@@ -588,6 +583,7 @@ def extract_contract_profile_with_combined_pipeline(chunks, filename, run_deep_a
     gemini_prompt = (
         "You are an expert procurement AI. Extract every field from this Purchase Order exactly as written.\n"
         "Rules:\n"
+        "- Generate a human-readable `po_name` and a short 1-2 sentence plain language `po_description` summary.\n"
         "- Copy conditions and payment terms verbatim — do NOT summarise or say 'as per LPO-XXXX'.\n"
         "- Extract EVERY line item without exception (there may be 15 or more).\n"
         "- For vendor_contact_address: vendor details only, exclude buyer/airport/buyer personnel.\n"
@@ -612,6 +608,8 @@ def extract_contract_profile_with_combined_pipeline(chunks, filename, run_deep_a
 
         groq_schema_instructions = """
     {
+      "po_name": {"value": "string", "source_quote": "string"},
+      "po_description": {"value": "string", "source_quote": "string"},
       "po_number": {"value": "string", "source_quote": "string"},
       "vendor_name": {"value": "string", "source_quote": "string"},
       "vendor_contact_address": {"value": "string", "source_quote": "string"},
@@ -635,7 +633,8 @@ For every field, provide:
 If a field truly cannot be found, set "value" to "not_found". Never reference other documents or say "as per LPO-XXXX" - extract the ACTUAL content written in this document.
 
 FIELD DEFINITIONS:
-
+po_name: A short, descriptive human-readable name for this PO (e.g. 'Airbus Supply Agreement'). Do not use filenames.
+po_description: A 1-2 sentence plain language summary of what the agreement is about and its purpose.
 po_number: The Purchase Order or Order number (e.g. "Our Order No: 12345").
 vendor_name: Name of the VENDOR/SUPPLIER receiving this PO (NOT the buyer).
 vendor_contact_address: ONLY the vendor's contact details (name, phone, email, GST, vendor code).
@@ -672,7 +671,9 @@ Document Text:
     # =========================================================
     final_profile = {}
 
-    for field in FIELD_MODEL_MAP.keys():
+    fields_to_process = list(FIELD_MODEL_MAP.keys()) + ["po_name", "po_description"]
+
+    for field in fields_to_process:
         val_obj = ai_results.get(field, {})
 
         if field == "line_items":
@@ -733,7 +734,6 @@ Document Text:
 
     # =========================================================
     # 4. SECOND PASS — Deep Contract Analysis (Gemini only)
-    #    Only runs when the user explicitly requested it.
     # =========================================================
     deep_analysis    = _run_deep_analysis(combined_context)    if run_deep_analysis else {}
     payment_schedule = _run_payment_schedule(combined_context) if run_deep_analysis else {}
@@ -741,6 +741,6 @@ Document Text:
     return {
         "status": "success",
         "profile": final_profile,
-        "deep_analysis":    deep_analysis,    # deadlines, anomalies, metadata, raw_fields
-        "payment_schedule": payment_schedule, # schedule, anomalies, total_contract_value_inr
+        "deep_analysis":    deep_analysis,
+        "payment_schedule": payment_schedule,
     }

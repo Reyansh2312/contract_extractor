@@ -45,8 +45,72 @@ BUILT_IN_COLS = {
 }
 
 SCHEMA_FILE = "data/custom_fields.json"
+PROJECTS_FILE = "data/projects.json"
 os.makedirs("data", exist_ok=True)
 
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  PROJECTS HELPERS & ENDPOINTS
+# ═══════════════════════════════════════════════════════════════════════════
+def _load_projects() -> list:
+    if os.path.exists(PROJECTS_FILE):
+        try:
+            with open(PROJECTS_FILE) as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return []
+
+def _save_projects(projects: list):
+    with open(PROJECTS_FILE, "w") as f:
+        json.dump(projects, f, indent=2)
+
+@app.get("/api/projects")
+def get_projects():
+    return _load_projects()
+
+class ProjectCreate(BaseModel):
+    name: str
+
+@app.post("/api/projects")
+def create_project(payload: ProjectCreate):
+    projects = _load_projects()
+    new_id = str(uuid.uuid4().hex[:8])
+    project = {"id": new_id, "name": payload.name}
+    projects.append(project)
+    _save_projects(projects)
+    return project
+
+class ProjectUpdate(BaseModel):
+    name: str
+
+@app.patch("/api/projects/{proj_id}")
+def rename_project(proj_id: str, payload: ProjectUpdate, db: Session = Depends(get_db)):
+    projects = _load_projects()
+    idx = next((i for i, p in enumerate(projects) if p["id"] == proj_id), None)
+    if idx is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    projects[idx]["name"] = payload.name
+    _save_projects(projects)
+    return projects[idx]
+
+@app.delete("/api/projects/{proj_id}")
+def delete_project(proj_id: str, db: Session = Depends(get_db)):
+    projects = _load_projects()
+    projects = [p for p in projects if p["id"] != proj_id]
+    _save_projects(projects)
+
+    # POs tagged with the deleted project lose the tag rather than pointing at a ghost id
+    records = db.query(PurchaseOrderRecord).filter(PurchaseOrderRecord.custom_fields.isnot(None)).all()
+    for record in records:
+        custom = record.custom_fields or {}
+        if custom.get("_project_id") == proj_id:
+            custom["_project_id"] = ""
+            record.custom_fields = custom
+            flag_modified(record, "custom_fields")
+    db.commit()
+
+    return {"status": "success"}
 
 # ═══════════════════════════════════════════════════════════════════════════
 #  SCHEMA HELPERS
@@ -97,6 +161,12 @@ def _build_profile_from_record(record: PurchaseOrderRecord) -> dict:
 
     if "_po_name" in custom_data:
         profile["_po_name"] = custom_data["_po_name"]
+        
+    if "_description" in custom_data:
+        profile["_description"] = custom_data["_description"]
+
+    if "_project_id" in custom_data:
+        profile["_project_id"] = custom_data["_project_id"]
 
     profile["_custom_dates"] = custom_data.get("_custom_dates", [])
 
@@ -167,6 +237,12 @@ def run_pipeline_task(task_id: str, file_path: str, run_deep: bool, filename: st
             initial_custom_fields["_deep_analysis"] = deep_analysis
         if payment_schedule:
             initial_custom_fields["_payment_schedule"] = payment_schedule
+
+        # Store AI-generated PO name and description directly into the custom_fields JSON
+        po_name_val = get_val("po_name")
+        initial_custom_fields["_po_name"] = po_name_val if po_name_val and po_name_val != "not_found" else filename
+        desc_val = get_val("po_description")
+        initial_custom_fields["_description"] = desc_val if desc_val and desc_val != "not_found" else ""
 
         initial_actions = [{
             "timestamp": datetime.utcnow().isoformat(),
@@ -292,7 +368,6 @@ async def process_contract_profile(
             except Exception as e:
                 print(f"⚠️ Deep-analysis upgrade failed: {e}")
 
-        # Tell the frontend it was cached so it can instantly load it
         return {"db_id": existing_record.id, "cached": True}
 
     # 2. Setup Background Task for new files
@@ -309,20 +384,23 @@ async def process_contract_profile(
     return {"task_id": task_id}
 
 
-
 # ═══════════════════════════════════════════════════════════════════════════
 #  ROUTES — PO history / CRUD
 # ═══════════════════════════════════════════════════════════════════════════
 @app.get("/api/pos")
-async def get_po_history(db: Session = Depends(get_db)):
+async def get_po_history(project_id: Optional[str] = None, db: Session = Depends(get_db)):
     records = db.query(PurchaseOrderRecord).order_by(PurchaseOrderRecord.created_at.desc()).all()
     def _missing(r):
         key_fields = [r.po_number, r.vendor_name, r.effective_date, r.lapse_expiry_date, r.total_value]
         return any(not f or str(f).lower() in ("not_found", "none", "null", "n/a") for f in key_fields)
-    return [
+
+    results = [
         {
             "id":                r.id,
             "filename":          r.filename,
+            "po_name":           (r.custom_fields or {}).get("_po_name") or r.filename,
+            "description":       (r.custom_fields or {}).get("_description", ""),
+            "project_id":        (r.custom_fields or {}).get("_project_id", ""),
             "status":            r.status,
             "po_number":         r.po_number,
             "vendor_name":       r.vendor_name,
@@ -335,6 +413,12 @@ async def get_po_history(db: Session = Depends(get_db)):
         for r in records
     ]
 
+    # Optional server-side project filter, e.g. GET /api/pos?project_id=abc123
+    if project_id:
+        results = [r for r in results if r["project_id"] == project_id]
+
+    return results
+
 
 def _is_real_date(date_str):
     if not date_str:
@@ -345,45 +429,34 @@ def _is_real_date(date_str):
 
 @app.get("/api/calendar-events")
 async def get_calendar_events(db: Session = Depends(get_db)):
-    """
-    Aggregates every calendar-relevant date across all POs into one flat list:
-    lapse/expiry and effective dates (built-in fields), plus every deadline that
-    has a computed_date - whether the AI computed it directly or the user saved
-    it manually via the trigger-date calculator, since both end up written to the
-    same _deep_analysis.deadlines[].computed_date field once persisted.
-
-    Each event carries po_id + field_key so the frontend can both open the PO
-    and scroll straight to that specific date's row, instead of just opening
-    the PO and leaving the user to find it.
-    """
     records = db.query(PurchaseOrderRecord).all()
     events = []
 
     for r in records:
-        label_base = r.po_number or r.filename
+        custom = r.custom_fields or {}
+        po_name = custom.get("_po_name") or r.filename
+        project_id = custom.get("_project_id", "")
+        label_base = po_name
 
-        # Expiry gets urgency coloring on frontend
         if _is_real_date(r.lapse_expiry_date):
             events.append({
                 "po_id": r.id, "field_key": "lapse_expiry_date",
                 "label": f"Expiry — {label_base}", "date": r.lapse_expiry_date,
-                "source": "lapse_expiry_date",
+                "source": "lapse_expiry_date", "project_id": project_id
             })
-        # Effective date gets its own category color
         if _is_real_date(r.effective_date):
             events.append({
                 "po_id": r.id, "field_key": "effective_date",
                 "label": f"Effective — {label_base}", "date": r.effective_date,
-                "source": "effective_date",
+                "source": "effective_date", "project_id": project_id
             })
 
-        # Deep Analysis deadlines mapped dynamically to categories
         deep = (r.custom_fields or {}).get("_deep_analysis", {})
         for idx, dl in enumerate(deep.get("deadlines", []) or []):
             if _is_real_date(dl.get("computed_date")):
                 label_text = dl.get('label', '').lower()
 
-                source_cat = "deadline"  # Default
+                source_cat = "deadline"
                 if any(k in label_text for k in ["payment", "invoice", "advance", "retention"]):
                     source_cat = "payment"
                 elif any(k in label_text for k in ["delivery", "dispatch", "shipment"]):
@@ -395,10 +468,9 @@ async def get_calendar_events(db: Session = Depends(get_db)):
                     "po_id": r.id, "field_key": f"deadline_{idx}",
                     "label": f"{dl.get('label') or 'Deadline'} — {label_base}",
                     "date": dl["computed_date"],
-                    "source": source_cat,
+                    "source": source_cat, "project_id": project_id
                 })
 
-        # Payment schedule items with a computed start date also go into the calendar.
         ps = (r.custom_fields or {}).get("_payment_schedule", {})
         for idx, item in enumerate(ps.get("schedule", []) or []):
             if _is_real_date(item.get("computed_start_date")):
@@ -410,10 +482,9 @@ async def get_calendar_events(db: Session = Depends(get_db)):
                     "po_id": r.id, "field_key": f"payment_{idx}",
                     "label": f"{item.get('label') or 'Payment'} — {label_base}",
                     "date": item["computed_start_date"],
-                    "source": source_cat,
+                    "source": source_cat, "project_id": project_id
                 })
 
-        # Custom user-added dates — always distinguished with the "custom" source
         custom_dates = (r.custom_fields or {}).get("_custom_dates", []) or []
         for cd in custom_dates:
             if _is_real_date(cd.get("date")):
@@ -421,7 +492,7 @@ async def get_calendar_events(db: Session = Depends(get_db)):
                     "po_id": r.id, "field_key": f"custom_{cd.get('id')}",
                     "label": f"{cd.get('description') or 'Custom Date'} — {label_base}",
                     "date": cd["date"],
-                    "source": "custom",
+                    "source": "custom", "project_id": project_id
                 })
 
     return events
@@ -444,8 +515,6 @@ async def get_po_details(po_id: int, db: Session = Depends(get_db)):
         "db_id":             record.id,
         "extraction_result": {"status": "success", "profile": profile}
     }
-
-
 
 
 @app.delete("/api/pos/{po_id}")
@@ -487,7 +556,6 @@ async def update_po_status(po_id: int, payload: StatusUpdatePayload, db: Session
     return {"status": "success", "new_status": record.status, "actions_history": record.actions_history}
 
 
-
 @app.patch("/api/pos/{po_id}/field")
 async def update_po_field(po_id: int, payload: dict, db: Session = Depends(get_db)):
     record = db.query(PurchaseOrderRecord).filter(PurchaseOrderRecord.id == po_id).first()
@@ -496,15 +564,15 @@ async def update_po_field(po_id: int, payload: dict, db: Session = Depends(get_d
 
     field     = payload.get("field")
     new_value = payload.get("value")
-    reason    = payload.get("reason", "") # Extracts reason from frontend
+    reason    = payload.get("reason", "") 
 
     if field in BUILT_IN_COLS:
         old_value = getattr(record, field, None)
         setattr(record, field, new_value)
-    elif field == "_deep_analysis":
+    elif field in ["_po_name", "_description", "_project_id", "_deep_analysis"]:
         custom = record.custom_fields or {}
-        old_value = "Deadline updated manually"
-        custom["_deep_analysis"] = new_value 
+        old_value = custom.get(field, None)
+        custom[field] = new_value 
         record.custom_fields = custom
         flag_modified(record, "custom_fields")
     else:
@@ -515,12 +583,11 @@ async def update_po_field(po_id: int, payload: dict, db: Session = Depends(get_d
         record.custom_fields = custom
         flag_modified(record, "custom_fields")
 
-    # FEATURE 4: Logging the manual edit action with REASON
     history_log = record.edit_history or []
     history_log.append({
         "timestamp": datetime.utcnow().isoformat(),
         "action_type": "MANUAL_EDIT",
-        "description": f"User manually updated {field}",
+        "description": f"User manually updated {field.replace('_', ' ').strip()}",
         "field": field,
         "old_value": old_value,
         "new_value": new_value,
@@ -532,7 +599,6 @@ async def update_po_field(po_id: int, payload: dict, db: Session = Depends(get_d
     record.status = "Manually Verified"
     db.commit()
     return {"status": "success", "message": f"{field} updated"}
-
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -698,6 +764,7 @@ async def create_custom_field(payload: CustomFieldCreate, db: Session = Depends(
         if not record.pdf_file_path or not os.path.exists(record.pdf_file_path):
             continue
         try:
+            from extractor.ingestion import extract_and_chunk_pdf
             chunks   = extract_and_chunk_pdf(record.pdf_file_path)
             all_text = "\n".join(c["text"] for c in chunks)
             extracted = _gemini_extract_custom(all_text, new_field)
@@ -747,6 +814,7 @@ async def update_custom_field(field_key: str, payload: CustomFieldUpdate, db: Se
             if not record.pdf_file_path or not os.path.exists(record.pdf_file_path):
                 continue
             try:
+                from extractor.ingestion import extract_and_chunk_pdf
                 chunks   = extract_and_chunk_pdf(record.pdf_file_path)
                 all_text = "\n".join(c["text"] for c in chunks)
                 extracted = _gemini_extract_custom(all_text, fields[idx])
@@ -811,6 +879,7 @@ async def delete_custom_field(field_key: str, db: Session = Depends(get_db)):
             
     db.commit()
     return {"status": "deleted", "key": field_key}
+
 # ═══════════════════════════════════════════════════════════════════════════
 #  ROUTES — Custom Calendar Dates (user-tracked, non-extracted dates)
 # ═══════════════════════════════════════════════════════════════════════════
@@ -821,9 +890,6 @@ class CustomDatePayload(BaseModel):
 
 @app.post("/api/pos/{po_id}/custom-dates")
 async def add_custom_date(po_id: int, payload: CustomDatePayload, db: Session = Depends(get_db)):
-    """Adds a user-tracked custom date to a PO. Works identically whether triggered
-    from the PO details view or from the calendar's 'click a date' modal — both
-    write to the same record, so the entry immediately shows up in both places."""
     record = db.query(PurchaseOrderRecord).filter(PurchaseOrderRecord.id == po_id).first()
     if not record:
         raise HTTPException(status_code=404, detail="PO not found")
@@ -884,7 +950,6 @@ async def delete_custom_date(po_id: int, custom_date_id: str, db: Session = Depe
     return {"status": "success", "custom_dates": custom_dates}
 
 
-# Route to add a note
 @app.post("/api/pos/{po_id}/notes")
 async def add_po_note(po_id: int, payload: ActionNotePayload, db: Session = Depends(get_db)):
     record = db.query(PurchaseOrderRecord).filter(PurchaseOrderRecord.id == po_id).first()

@@ -5,7 +5,7 @@ import {
   UploadCloud, Hash, Building, MapPin, Clock, AlertTriangle,
   DollarSign, Shield, List, Edit3, FileText, Sparkles, Check, X,
   Edit2, History, ChevronDown, ChevronUp, Calendar, Zap, ArrowRight, Save, RefreshCw,
-  MessageSquare, Lock, Unlock, Send, Star, Trash2, Plus
+  MessageSquare, Lock, Unlock, Send, Star, Trash2, Plus, Briefcase
 } from 'lucide-react';
 
 const parseAnchor = (text) => {
@@ -26,18 +26,204 @@ const addTime = (baseDateStr, offset) => {
   return d.toISOString().split('T')[0];
 };
 
+const EditablePOHeader = ({ dbId, value, onUpdate }) => {
+  const [isEditing, setIsEditing] = useState(false);
+  const [tempVal, setTempVal] = useState(value || "");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => { setTempVal(typeof value === 'string' ? value : (value?.value || "")); }, [value]);
+
+  const handleSave = async () => {
+    if (tempVal !== value) {
+      setSaving(true);
+      try {
+        await onUpdate(dbId, "_po_name", tempVal);
+      } finally {
+        setSaving(false);
+      }
+    }
+    setIsEditing(false);
+  };
+
+  return (
+    <div className="flex items-center gap-3">
+      {isEditing ? (
+        <div className="flex items-center gap-2 w-full max-w-2xl">
+          <input
+            value={tempVal}
+            onChange={e => setTempVal(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') handleSave(); }}
+            autoFocus
+            disabled={saving}
+            className="mac-glass-input text-2xl font-bold px-3 py-1 flex-1"
+            placeholder="Enter PO Name..."
+          />
+          <button onClick={handleSave} disabled={saving} className="mac-btn-primary p-2 flex-shrink-0">
+            {saving ? <RefreshCw size={16} className="animate-spin" /> : <Check size={16} />}
+          </button>
+          <button onClick={() => { setTempVal(value); setIsEditing(false); }} disabled={saving} className="mac-btn-secondary p-2 flex-shrink-0">
+            <X size={16} />
+          </button>
+        </div>
+      ) : (
+        <div className="group flex items-center gap-3">
+          <h2 className="text-3xl font-bold tracking-tight text-white m-0">
+            {typeof value === 'string' ? value : (value?.value || <span className="text-zinc-500 italic text-2xl">Unnamed PO</span>)}
+          </h2>
+          <button onClick={() => setIsEditing(true)} className="opacity-0 group-hover:opacity-100 transition-opacity p-1.5 rounded bg-white/5 hover:bg-white/10 text-zinc-400 hover:text-white" title="Edit PO Name"><Edit2 size={16} /></button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const EditableDescription = ({ dbId, value, onUpdate }) => {
+  const [isEditing, setIsEditing] = useState(false);
+  const [tempVal, setTempVal] = useState(value || "");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => { setTempVal(typeof value === 'string' ? value : (value?.value || "")); }, [value]);
+
+  const handleSave = async () => {
+    if (tempVal !== value) {
+      setSaving(true);
+      try {
+        await onUpdate(dbId, "_description", tempVal);
+      } finally {
+        setSaving(false);
+      }
+    }
+    setIsEditing(false);
+  };
+
+  return (
+    <div className="flex items-start gap-3 mt-2">
+      {isEditing ? (
+        <div className="flex items-start gap-2 w-full max-w-3xl">
+          <textarea
+            value={tempVal}
+            onChange={e => setTempVal(e.target.value)}
+            autoFocus
+            disabled={saving}
+            className="mac-glass-input text-sm px-3 py-2 flex-1"
+            style={{ resize: 'vertical', minHeight: 60 }}
+            placeholder="Enter a brief summary of the agreement..."
+          />
+          <div className="flex flex-col gap-2 flex-shrink-0">
+            <button onClick={handleSave} disabled={saving} className="mac-btn-primary p-2">
+              {saving ? <RefreshCw size={14} className="animate-spin" /> : <Check size={14} />}
+            </button>
+            <button onClick={() => { setTempVal(value); setIsEditing(false); }} disabled={saving} className="mac-btn-secondary p-2">
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="group flex items-start gap-3 max-w-3xl">
+          <p className="text-sm text-zinc-300 leading-relaxed m-0">
+            {typeof value === 'string' && value ? value : <span className="text-zinc-500 italic">No description generated.</span>}
+          </p>
+          <button onClick={() => setIsEditing(true)} className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded bg-white/5 hover:bg-white/10 text-zinc-400 hover:text-white mt-0.5 flex-shrink-0" title="Edit Description"><Edit2 size={12} /></button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const ProjectSelector = ({ dbId, currentProjectId, projects = [], onUpdate, onCreateProject }) => {
+  const [isEditing, setIsEditing] = useState(false);
+  const [newProjectName, setNewProjectName] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const currentProject = projects.find(p => p.id === currentProjectId);
+
+  const handleSelect = async (e) => {
+    const val = e.target.value;
+    if (val === "NEW") {
+      setIsEditing(true);
+    } else {
+      setSaving(true);
+      try {
+        await onUpdate(dbId, "_project_id", val);
+      } finally {
+        setSaving(false);
+      }
+    }
+  };
+
+  const handleCreate = async () => {
+    const trimmed = newProjectName.trim();
+    if (trimmed) {
+      setSaving(true);
+      try {
+        const newId = await onCreateProject(trimmed);
+        if (newId) {
+          await onUpdate(dbId, "_project_id", newId);
+        }
+      } finally {
+        setSaving(false);
+      }
+    }
+    setIsEditing(false);
+    setNewProjectName("");
+  };
+
+  return (
+    <div className="flex items-center gap-3 mt-4">
+      {isEditing ? (
+        <div className="flex items-center gap-2">
+          <Briefcase size={14} className="text-emerald-400" />
+          <input
+            autoFocus
+            value={newProjectName}
+            onChange={e => setNewProjectName(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') handleCreate(); }}
+            placeholder="New project name..."
+            disabled={saving}
+            className="mac-glass-input text-xs px-2 py-1"
+          />
+          <button onClick={handleCreate} disabled={saving || !newProjectName.trim()} className="mac-btn-primary p-1.5">
+            {saving ? <RefreshCw size={12} className="animate-spin" /> : <Check size={12} />}
+          </button>
+          <button onClick={() => { setIsEditing(false); setNewProjectName(""); }} disabled={saving} className="mac-btn-secondary p-1.5">
+            <X size={12} />
+          </button>
+        </div>
+      ) : (
+        <div className="flex items-center gap-2">
+          <Briefcase size={14} className={saving ? "text-emerald-400/50 animate-pulse" : "text-emerald-400"} />
+          <select
+            value={currentProjectId || ""}
+            onChange={handleSelect}
+            disabled={saving}
+            className="mac-glass-input text-xs font-semibold cursor-pointer disabled:opacity-50"
+            style={{ padding: '4px 10px', colorScheme: 'dark', color: currentProject ? '#34d399' : '#a1a1aa' }}
+          >
+            <option value="">No Project Assigned</option>
+            {projects.map(p => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+            <option disabled>──────────</option>
+            <option value="NEW">+ Create New Project</option>
+          </select>
+          {saving && <RefreshCw size={12} className="text-zinc-500 animate-spin ml-1" />}
+        </div>
+      )}
+    </div>
+  );
+};
+
 const ProfileRow = ({ icon, label, fieldKey, data, dbId, onUpdate, setActiveSource }) => {
   const [isEditing, setIsEditing] = useState(false);
   const [tempVal, setTempVal] = useState(data?.value || "");
   const [editReason, setEditReason] = useState("");
   const [showHistory, setShowHistory] = useState(false);
-
   const val = data?.value || "Not found";
   const quote = data?.source_quote || "No source quote extracted.";
   const isMissing = !val || val === "Not found" || val === "N/A" || val === "not_found" || val === "";
   const historyLog = data?.history || [];
   const hasHistory = historyLog.length > 0;
-
+  
   const handleSave = async () => {
     if (tempVal !== val) {
       if (!editReason.trim()) {
@@ -225,7 +411,7 @@ const Card = ({ title, icon, children }) => (
   </motion.section>
 );
 
-const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection, setActiveSource, dbId, onUpdate, onStatusChange, onAddNote, onAddCustomDate, onDeleteCustomDate, customFields = [], scrollToField = null, onScrollToFieldDone = () => {}, loadPastPO }) => {
+const ExtractionView = ({ file, error, result, projects = [], fileInputRef, handleFileSelection, setActiveSource, dbId, onUpdate, onCreateProject, onStatusChange, onAddNote, onAddCustomDate, onDeleteCustomDate, customFields = [], scrollToField = null, onScrollToFieldDone = () => {}, loadPastPO }) => {
   const deepAnalysis    = result?._deep_analysis    || null;
   const paymentSchedule = result?._payment_schedule || null;
   const meta            = result?._meta || { status: 'Open', actions_history: [] };
@@ -288,7 +474,6 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
     setTriggerDates(newDates);
   };
 
-  // 👉 ROBUST DEADLINE SAVE WITH FALLBACK OFFSETS
   const handleSaveDeadline = async (idx, calculatedResult, triggerDate) => {
     if (!calculatedResult) return;
     setSavingIdx(idx);
@@ -304,7 +489,6 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
       console.error("Failed to save deadline:", e);
       alert("Failed to save deadline. Please check connection.");
     } finally {
-      // ALWAYS clear the spinner, even on error
       setSavingIdx(null);
     }
   };
@@ -322,7 +506,6 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
       setSavingCustomDate(false);
     }
   };
-
 
   const runPipeline = async () => {
     if (!file) return;
@@ -423,6 +606,13 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
         </div>
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6" style={{ alignItems: 'start' }}>
+
+          {/* ── DOCUMENT IDENTITY HEADER ── */}
+          <div className="xl:col-span-2 mb-4">
+            <EditablePOHeader dbId={dbId} value={result._po_name || file?.name} onUpdate={onUpdate} />
+            <EditableDescription dbId={dbId} value={result._description || ""} onUpdate={onUpdate} />
+            <ProjectSelector dbId={dbId} currentProjectId={result._project_id} projects={projects} onUpdate={onUpdate} onCreateProject={onCreateProject} />
+          </div>
 
           {/* ── STATUS TOGGLE & HISTORY ── */}
           <div className="xl:col-span-2 flex justify-between items-center bg-white/[0.02] border border-white/10 rounded-2xl p-4 backdrop-blur-md">
@@ -671,7 +861,6 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
             </Card>
           </div>
 
-          {/* ── DEADLINES CARD WITH INTERACTIVE CALCULATOR (RENDERED BEFORE ANOMALIES) ── */}
           {hasDeadlines && (
             <div className="xl:col-span-2">
               <Card title="Contract Deadlines & Milestones" icon={<Calendar size={13} className="text-orange-400"/>}>
@@ -688,7 +877,6 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
                       ...(dl.reasoning_chain || []).map(s => s.description)
                     ].filter(Boolean).join(' ');
                     
-                    // 👉 FALLBACK FIX: Calculate offset if math exists, otherwise just use the raw baseDateInput
                     const offset = showCalculator ? parseAnchor(offsetSearchText) : null;
                     const calculatedResult = offset ? addTime(baseDateInput, offset) : (baseDateInput || null);
 
@@ -755,8 +943,6 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
               </Card>
             </div>
           )}
-
-          {/* ── PAYMENT SCHEDULE ── */}
           {hasPaymentSchedule && (
             <div className="xl:col-span-2">
               <Card title="Payment Schedule" icon={<DollarSign size={13} className="text-emerald-400"/>}>
@@ -772,10 +958,8 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
                       ONE_TIME: '#3b82f6', RETENTION: '#d946ef', PBG: '#8b5cf6'
                     };
                     const badgeColor = TYPE_COLORS[item.payment_type] || '#6b7280';
-
                     return (
                       <div key={i} id={`payment_${i}`} className="rounded-xl border border-white/5 bg-white/[0.01] p-4 flex flex-col gap-3">
-                        {/* Header row */}
                         <div className="flex justify-between items-start">
                           <div className="font-bold text-zinc-200 text-sm">{item.label}</div>
                           <div className="flex items-center gap-2">
@@ -801,8 +985,6 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
                             )}
                           </div>
                         </div>
-
-                        {/* Type + frequency badges + amount */}
                         <div className="flex flex-wrap items-center gap-2">
                           <span style={{ fontSize: 9, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em', padding: '2px 8px', borderRadius: 4, background: `${badgeColor}22`, color: badgeColor, border: `1px solid ${badgeColor}44` }}>
                             {item.payment_type}
@@ -821,8 +1003,6 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
                             </span>
                           )}
                         </div>
-
-                        {/* Trigger info */}
                         <div className="text-xs text-zinc-400 flex items-center gap-2">
                           <span className="uppercase tracking-wider text-[9px] bg-white/10 px-1.5 py-0.5 rounded font-bold">
                             {item.trigger_type}
@@ -841,7 +1021,6 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
               </Card>
             </div>
           )}
-
           {hasAnomalies && (
             <div className="xl:col-span-2">
               <Card title="Detected Anomalies & Risks" icon={<AlertTriangle size={13} className="text-red-400"/>}>
@@ -866,5 +1045,4 @@ const ExtractionView = ({ file, error, result, fileInputRef, handleFileSelection
     </div>
   );
 };
-
 export default ExtractionView;

@@ -1,6 +1,6 @@
 // src/App.jsx
 import React, { useState, useRef, useEffect } from 'react';
-import { Calendar as CalendarIcon, FileText, LayoutList, UploadCloud, Edit2, Check, X } from 'lucide-react';
+import { Calendar as CalendarIcon, FileText, LayoutList, UploadCloud } from 'lucide-react';
 
 import Sidebar from './components/Sidebar';
 import CalendarView from './components/CalendarView';
@@ -17,22 +17,18 @@ const App = () => {
 
   const [history, setHistory] = useState([]);
   const [customFields, setCustomFields] = useState([]);
+  const [projects, setProjects] = useState([]);
   const [activeSource, setActiveSource] = useState(null);
   const [activeTab, setActiveTab] = useState('calendar');
   const [scrollToField, setScrollToField] = useState(null);
-  const [poName, setPoName] = useState('');
-  const [poNameEditing, setPoNameEditing] = useState(false);
-  const [poNameTemp, setPoNameTemp] = useState('');
 
   const fileInputRef = useRef(null);
 
-  useEffect(() => { fetchHistory(); fetchCustomFields(); }, []);
-
-  useEffect(() => {
-    const name = result?._po_name || file?.name || '';
-    setPoName(name);
-    setPoNameEditing(false);
-  }, [result, file]);
+  useEffect(() => { 
+    fetchHistory(); 
+    fetchCustomFields(); 
+    fetchProjects();
+  }, []);
 
   const fetchHistory = async () => {
     try {
@@ -48,11 +44,58 @@ const App = () => {
     } catch (err) { console.error("Failed to load schema", err); }
   };
 
+  const fetchProjects = async () => {
+    try {
+      const res = await fetch('http://localhost:8000/api/projects');
+      if (res.ok) setProjects(await res.json());
+    } catch (err) { console.error("Failed to load projects", err); }
+  };
+
+  const handleCreateProject = async (name) => {
+    try {
+      const res = await fetch('http://localhost:8000/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name })
+      });
+      if (res.ok) {
+        const newProj = await res.json();
+        setProjects(prev => [...prev, newProj]);
+        return newProj.id;
+      }
+    } catch (err) { console.error("Failed to create project", err); }
+    return null;
+  };
+
+  const handleDeleteProject = async (id) => {
+    if (!window.confirm("Are you sure you want to delete this project? POs assigned to it will lose the tag.")) return;
+    try {
+      const res = await fetch(`http://localhost:8000/api/projects/${id}`, { method: 'DELETE' });
+      if (res.ok) {
+        fetchProjects();
+        fetchHistory(); // PO project tags may have been cleared server-side
+      }
+    } catch (err) { console.error("Failed to delete project", err); }
+  };
+
+  const handleRenameProject = async (id, name) => {
+    try {
+      const res = await fetch(`http://localhost:8000/api/projects/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name })
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        setProjects(prev => prev.map(p => p.id === id ? updated : p));
+      }
+    } catch (err) { console.error("Failed to rename project", err); }
+  };
+
   const loadPastPO = async (id, fieldKey = null) => {
     setLoading(true);
     setResult(null);
     setActiveSource(null);
-    // ── ONLY SWITCH TO DETAILS ONCE RESULT IS FETCHING ──
     setActiveTab('details');
     setScrollToField(null);
     try {
@@ -83,7 +126,7 @@ const App = () => {
           setFile(null);
           setActiveSource(null);
           setDbId(null);
-          setActiveTab('all'); // Go back to All POs if the current one is deleted
+          setActiveTab('all'); 
         }
       }
     } catch (err) {
@@ -101,12 +144,11 @@ const App = () => {
       });
       if (res.ok) {
         setResult(prev => {
-          if (field === "_deep_analysis") {
-            return { ...prev, _deep_analysis: value };
-          }
-          if (field === "_po_name") {
-            return { ...prev, _po_name: value };
-          }
+          if (field === "_deep_analysis") return { ...prev, _deep_analysis: value };
+          if (field === "_po_name") return { ...prev, _po_name: value };
+          if (field === "_description") return { ...prev, _description: value };
+          if (field === "_project_id") return { ...prev, _project_id: value };
+          
           const oldVal = prev[field]?.value;
           const currentHistory = prev[field]?.history || [];
 
@@ -192,7 +234,6 @@ const App = () => {
       });
       if (res.ok) {
         const data = await res.json();
-        // Keep the currently loaded PO's result in sync if it's the one being edited
         if (dbId === id) {
           setResult(prev => prev ? ({
             ...prev,
@@ -256,19 +297,16 @@ const App = () => {
     setError(null);
     setResult(null);
     setActiveSource(null);
-    // ── KEEP USER ON EXTRACTION TAB DURING UPLOAD & PROCESSING ──
     setActiveTab('extraction'); 
     setDbId(null);
   };
 
-  // ── DYNAMIC TABS LOGIC ──
   const TABS = [
     { id: 'calendar',   label: 'Deadlines',   Icon: CalendarIcon },
     { id: 'all',        label: 'All POs',     Icon: LayoutList   },
     { id: 'extraction', label: 'Extraction',  Icon: UploadCloud  },
   ];
 
-  // Only show the "PO Details" tab if a document is currently active
   if (dbId || result) {
     TABS.push({ id: 'details', label: 'PO Details', Icon: FileText });
   }
@@ -288,6 +326,7 @@ const App = () => {
     <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: '#0a0a0a', color: '#e5e5e5', fontFamily: 'system-ui, sans-serif' }}>
       <Sidebar
         history={history}
+        projects={projects}
         onNewUpload={() => {
           setResult(null);
           setFile(null);
@@ -343,89 +382,24 @@ const App = () => {
           </div>
         </header>
 
-        {/* ── PO NAME BANNER ── only shown when a PO is loaded */}
-        {file && (
-          <div style={{
-            marginBottom: 20, padding: '12px 20px',
-            background: 'rgba(255,255,255,0.02)',
-            border: '1px solid rgba(255,255,255,0.07)',
-            borderRadius: 14, display: 'flex', alignItems: 'center', gap: 12,
-          }}>
-            <FileText size={15} style={{ color: '#7B61FF', flexShrink: 0 }} />
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 10, fontWeight: 700, color: '#525252', letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: 3 }}>
-                PO Name
-              </div>
-              {poNameEditing ? (
-                <input
-                  autoFocus
-                  value={poNameTemp}
-                  onChange={e => setPoNameTemp(e.target.value)}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter') {
-                      const trimmed = poNameTemp.trim();
-                      if (trimmed) {
-                        setPoName(trimmed);
-                        handleFieldUpdate(dbId, '_po_name', trimmed);
-                      }
-                      setPoNameEditing(false);
-                    }
-                    if (e.key === 'Escape') setPoNameEditing(false);
-                  }}
-                  style={{
-                    background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(123,97,255,0.4)',
-                    borderRadius: 8, color: '#fff', fontSize: 14, fontWeight: 600,
-                    padding: '4px 10px', width: '100%', outline: 'none', boxSizing: 'border-box',
-                  }}
-                />
-              ) : (
-                <div style={{ fontSize: 14, fontWeight: 600, color: '#e5e5e5', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {poName || file.name}
-                </div>
-              )}
-            </div>
-            {poNameEditing ? (
-              <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                <button
-                  onClick={() => {
-                    const trimmed = poNameTemp.trim();
-                    if (trimmed) {
-                      setPoName(trimmed);
-                      handleFieldUpdate(dbId, '_po_name', trimmed);
-                    }
-                    setPoNameEditing(false);
-                  }}
-                  style={{ width: 28, height: 28, borderRadius: 7, background: 'rgba(123,97,255,0.15)', border: '1px solid rgba(123,97,255,0.4)', color: '#7B61FF', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                ><Check size={13} /></button>
-                <button
-                  onClick={() => setPoNameEditing(false)}
-                  style={{ width: 28, height: 28, borderRadius: 7, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', color: '#737373', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                ><X size={13} /></button>
-              </div>
-            ) : (
-              <button
-                onClick={() => { setPoNameTemp(poName || file.name); setPoNameEditing(true); }}
-                style={{ width: 28, height: 28, borderRadius: 7, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', color: '#525252', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, transition: 'all 0.15s' }}
-                onMouseEnter={e => { e.currentTarget.style.background='rgba(123,97,255,0.12)'; e.currentTarget.style.color='#7B61FF'; e.currentTarget.style.borderColor='rgba(123,97,255,0.4)'; }}
-                onMouseLeave={e => { e.currentTarget.style.background='rgba(255,255,255,0.03)'; e.currentTarget.style.color='#525252'; e.currentTarget.style.borderColor='rgba(255,255,255,0.07)'; }}
-              ><Edit2 size={13} /></button>
-            )}
-          </div>
-        )}
-
         <div style={{ flex: 1 }}>
           {activeTab === 'calendar' && (
             <CalendarView
               onSelectEvent={loadPastPO}
               poList={history}
+              projects={projects}
               onAddCustomDate={handleAddCustomDate}
             />
           )}
           {activeTab === 'all' && (
             <AllPOsView
               history={history}
+              projects={projects}
               onLoadPO={loadPastPO}
               onDeletePO={handleDeletePO}
+              onCreateProject={handleCreateProject}
+              onDeleteProject={handleDeleteProject}
+              onRenameProject={handleRenameProject}
             />
           )}
           
@@ -435,12 +409,14 @@ const App = () => {
               loading={loading}
               error={error}
               result={result}
+              projects={projects}
               fileInputRef={fileInputRef}
               handleFileSelection={handleFileSelection}
               handleAnalyze={handleAnalyze}
               setActiveSource={setActiveSource}
               dbId={dbId}
               onUpdate={handleFieldUpdate}
+              onCreateProject={handleCreateProject}
               onStatusChange={handleStatusChange}
               onAddNote={handleAddNote}
               onAddCustomDate={handleAddCustomDate}

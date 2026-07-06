@@ -296,36 +296,36 @@ const CalendarView = ({ onSelectEvent, poList = [], onAddCustomDate }) => {
             </div>
 
            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 14 }}>
-  <label style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 700, color: '#737373' }}>
-    Purchase Order
-  </label>
-  <select
-    value={selectedPoId}
-    onChange={(e) => setSelectedPoId(e.target.value)}
-    style={{
-      background: '#1a1a1a',
-      border: '1px solid rgba(255,255,255,0.1)',
-      borderRadius: 8,
-      padding: '9px 10px',
-      fontSize: 13,
-      color: '#e5e5e5',
-      colorScheme: 'dark',
-    }}
-  >
-    <option value="" style={{ background: '#1a1a1a', color: '#e5e5e5' }}>
-      Select a PO…
-    </option>
-    {poList.map(po => (
-      <option
-        key={po.id}
-        value={po.id}
-        style={{ background: '#1a1a1a', color: '#e5e5e5' }}
-      >
-        {po.po_number || po.filename}
-      </option>
-    ))}
-  </select>
-</div>
+              <label style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 700, color: '#737373' }}>
+                Purchase Order
+              </label>
+              <select
+                value={selectedPoId}
+                onChange={(e) => setSelectedPoId(e.target.value)}
+                style={{
+                  background: '#1a1a1a',
+                  border: '1px solid rgba(255,255,255,0.1)',
+                  borderRadius: 8,
+                  padding: '9px 10px',
+                  fontSize: 13,
+                  color: '#e5e5e5',
+                  colorScheme: 'dark',
+                }}
+              >
+                <option value="" style={{ background: '#1a1a1a', color: '#e5e5e5' }}>
+                  Select a PO…
+                </option>
+                {poList.map(po => (
+                  <option
+                    key={po.id}
+                    value={po.id}
+                    style={{ background: '#1a1a1a', color: '#e5e5e5' }}
+                  >
+                    {po.po_name || 'Untitled PO'}
+                  </option>
+                ))}
+              </select>
+            </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 20 }}>
               <label style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 700, color: '#737373' }}>

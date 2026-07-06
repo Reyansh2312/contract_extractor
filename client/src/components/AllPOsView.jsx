@@ -3,9 +3,179 @@ import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   FileText, Trash2, Search, AlertTriangle, CheckCircle, Clock,
-  ChevronRight, ChevronDown, ExternalLink, Filter, X, Calendar
+  ChevronRight, ChevronDown, ExternalLink, Filter, X, Calendar,
+  FolderKanban, Plus, Pencil, Check, Tag
 } from 'lucide-react';
 import { parseAiDate, getDaysLeft, getDeadlineColor } from '../utils/helpers.js';
+
+// ── Project tag colors ────────────────────────────────────────────────────────
+// Deterministic per project id, so the same project always renders the same
+// color anywhere in the app (sidebar, calendar, this list).
+const PROJECT_TAG_PALETTE = [
+  { bg: 'rgba(99,102,241,0.16)',  border: 'rgba(99,102,241,0.35)',  text: '#a5b4fc' },
+  { bg: 'rgba(16,185,129,0.16)',  border: 'rgba(16,185,129,0.35)',  text: '#6ee7b7' },
+  { bg: 'rgba(236,72,153,0.16)',  border: 'rgba(236,72,153,0.35)',  text: '#f9a8d4' },
+  { bg: 'rgba(245,158,11,0.16)',  border: 'rgba(245,158,11,0.35)',  text: '#fcd34d' },
+  { bg: 'rgba(6,182,212,0.16)',   border: 'rgba(6,182,212,0.35)',   text: '#67e8f9' },
+  { bg: 'rgba(217,70,239,0.16)',  border: 'rgba(217,70,239,0.35)',  text: '#e879f9' },
+];
+
+const projectTagStyle = (projectId) => {
+  let hash = 0;
+  for (let i = 0; i < projectId.length; i++) hash = (hash * 31 + projectId.charCodeAt(i)) >>> 0;
+  return PROJECT_TAG_PALETTE[hash % PROJECT_TAG_PALETTE.length];
+};
+
+const ProjectTag = ({ project }) => {
+  if (!project) return null;
+  const c = projectTagStyle(project.id);
+  return (
+    <span
+      title={project.name}
+      style={{
+        display: 'inline-flex', alignItems: 'center', gap: 4,
+        maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+        fontSize: 10, fontWeight: 700, letterSpacing: '0.02em',
+        padding: '2px 8px', borderRadius: 99,
+        background: c.bg, border: `1px solid ${c.border}`, color: c.text,
+      }}
+    >
+      <Tag size={9} />
+      {project.name}
+    </span>
+  );
+};
+
+// ── Project management panel ──────────────────────────────────────────────────
+const ProjectManager = ({ projects, onCreateProject, onDeleteProject, onRenameProject, poCountByProject }) => {
+  const [open, setOpen]           = useState(false);
+  const [newName, setNewName]     = useState('');
+  const [creating, setCreating]   = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [editName, setEditName]   = useState('');
+
+  const handleCreate = async () => {
+    const trimmed = newName.trim();
+    if (!trimmed || !onCreateProject) return;
+    setCreating(true);
+    await onCreateProject(trimmed);
+    setCreating(false);
+    setNewName('');
+  };
+
+  const startEdit = (p) => { setEditingId(p.id); setEditName(p.name); };
+  const cancelEdit = () => { setEditingId(null); setEditName(''); };
+  const saveEdit = async (id) => {
+    const trimmed = editName.trim();
+    if (!trimmed || !onRenameProject) return cancelEdit();
+    await onRenameProject(id, trimmed);
+    cancelEdit();
+  };
+
+  return (
+    <div className="mac-glass-card" style={{ borderRadius: 16, border: '1px solid rgba(255,255,255,0.1)', overflow: 'hidden' }}>
+      <button
+        onClick={() => setOpen(o => !o)}
+        style={{
+          width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          padding: '13px 18px', background: 'transparent', border: 'none', cursor: 'pointer',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+          <FolderKanban size={15} color="#a78bfa" />
+          <span style={{ fontSize: 13, fontWeight: 700, color: '#e5e5e5' }}>Projects</span>
+          <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.35)' }}>({projects.length})</span>
+        </div>
+        {open ? <ChevronDown size={15} color="rgba(255,255,255,0.4)" /> : <ChevronRight size={15} color="rgba(255,255,255,0.4)" />}
+      </button>
+
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            style={{ overflow: 'hidden' }}
+          >
+            <div style={{ padding: '4px 18px 16px', display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+
+              {projects.length === 0 && (
+                <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.35)', fontStyle: 'italic', padding: '8px 0' }}>
+                  No projects yet — create one below to start tagging POs.
+                </div>
+              )}
+
+              {projects.map(p => {
+                const c = projectTagStyle(p.id);
+                const isEditing = editingId === p.id;
+                return (
+                  <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 10, background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.05)' }}>
+                    <span style={{ width: 8, height: 8, borderRadius: '50%', background: c.text, flexShrink: 0 }} />
+                    {isEditing ? (
+                      <input
+                        autoFocus
+                        value={editName}
+                        onChange={e => setEditName(e.target.value)}
+                        onKeyDown={e => { if (e.key === 'Enter') saveEdit(p.id); if (e.key === 'Escape') cancelEdit(); }}
+                        className="mac-glass-input"
+                        style={{ flex: 1, padding: '4px 8px', fontSize: 12.5, height: 28 }}
+                      />
+                    ) : (
+                      <span style={{ flex: 1, fontSize: 12.5, fontWeight: 600, color: '#e5e5e5' }}>
+                        {p.name}
+                        <span style={{ marginLeft: 8, fontSize: 10.5, color: 'rgba(255,255,255,0.3)', fontWeight: 500 }}>
+                          {poCountByProject[p.id] || 0} PO{(poCountByProject[p.id] || 0) === 1 ? '' : 's'}
+                        </span>
+                      </span>
+                    )}
+
+                    {isEditing ? (
+                      <>
+                        <button onClick={() => saveEdit(p.id)} title="Save" style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#34d399', padding: 4 }}><Check size={14} /></button>
+                        <button onClick={cancelEdit} title="Cancel" style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'rgba(255,255,255,0.4)', padding: 4 }}><X size={14} /></button>
+                      </>
+                    ) : (
+                      <>
+                        <button onClick={() => startEdit(p)} title="Rename" style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'rgba(255,255,255,0.35)', padding: 4 }}
+                          onMouseEnter={e => e.currentTarget.style.color = '#a78bfa'} onMouseLeave={e => e.currentTarget.style.color = 'rgba(255,255,255,0.35)'}>
+                          <Pencil size={13} />
+                        </button>
+                        <button onClick={() => onDeleteProject && onDeleteProject(p.id)} title="Delete project" style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'rgba(255,255,255,0.35)', padding: 4 }}
+                          onMouseEnter={e => e.currentTarget.style.color = '#ef4444'} onMouseLeave={e => e.currentTarget.style.color = 'rgba(255,255,255,0.35)'}>
+                          <Trash2 size={13} />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+
+              <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                <input
+                  value={newName}
+                  onChange={e => setNewName(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter') handleCreate(); }}
+                  placeholder="New project name…"
+                  className="mac-glass-input"
+                  style={{ flex: 1, padding: '6px 10px', fontSize: 12.5, height: 32 }}
+                />
+                <button
+                  onClick={handleCreate}
+                  disabled={creating || !newName.trim()}
+                  className="mac-btn-primary"
+                  style={{ padding: '0 14px', height: 32, borderRadius: 8, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5, opacity: (creating || !newName.trim()) ? 0.5 : 1 }}
+                >
+                  <Plus size={13} /> Add
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};
 
 // ── Status pill (expiry-based) ────────────────────────────────────────────────
 const ExpiryPill = ({ status, daysLeft, hasDate }) => {
@@ -89,13 +259,30 @@ const STATUS_FILTERS = [
   { id: 'closed',   label: 'Closed' },
 ];
 
-const AllPOsView = ({ history, onLoadPO, onDeletePO }) => {
+const AllPOsView = ({
+  history, projects = [], onLoadPO, onDeletePO,
+  onCreateProject, onDeleteProject, onRenameProject,
+}) => {
   const [search,         setSearch]         = useState('');
   const [statusFilter,   setStatusFilter]   = useState('all');
+  const [projectFilter,  setProjectFilter]  = useState('all'); // 'all' | 'none' | project id
   const [dateFrom,       setDateFrom]       = useState('');
   const [dateTo,         setDateTo]         = useState('');
   const [expandedId,     setExpandedId]     = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+
+  const projectsById = React.useMemo(
+    () => Object.fromEntries(projects.map(p => [p.id, p])),
+    [projects]
+  );
+
+  const poCountByProject = React.useMemo(() => {
+    const counts = {};
+    history.forEach(po => {
+      if (po.project_id) counts[po.project_id] = (counts[po.project_id] || 0) + 1;
+    });
+    return counts;
+  }, [history]);
 
   // Enrich
   const enriched = history.map(po => {
@@ -112,6 +299,8 @@ const AllPOsView = ({ history, onLoadPO, onDeletePO }) => {
     if (search.trim()) {
       const q = search.toLowerCase();
       const match =
+        (po.po_name     || '').toLowerCase().includes(q) ||
+        (po.description || '').toLowerCase().includes(q) ||
         (po.po_number   || '').toLowerCase().includes(q) ||
         (po.vendor_name || '').toLowerCase().includes(q) ||
         (po.filename    || '').toLowerCase().includes(q);
@@ -122,6 +311,10 @@ const AllPOsView = ({ history, onLoadPO, onDeletePO }) => {
     if (statusFilter === 'complete'  && po.has_missing_fields)              return false;
     if (statusFilter === 'missing'   && !po.has_missing_fields)             return false;
     if (statusFilter === 'closed'    && po.status !== 'Closed')             return false;
+
+    // Project filter
+    if (projectFilter === 'none' && po.project_id)                          return false;
+    if (projectFilter !== 'all' && projectFilter !== 'none' && po.project_id !== projectFilter) return false;
 
     // Date range — checks both effective_date and lapse_expiry_date
     if (dateFrom || dateTo) {
@@ -137,10 +330,10 @@ const AllPOsView = ({ history, onLoadPO, onDeletePO }) => {
     return true;
   });
 
-  const hasActiveFilters = search || statusFilter !== 'all' || dateFrom || dateTo;
+  const hasActiveFilters = search || statusFilter !== 'all' || projectFilter !== 'all' || dateFrom || dateTo;
 
   const clearAllFilters = () => {
-    setSearch(''); setStatusFilter('all'); setDateFrom(''); setDateTo('');
+    setSearch(''); setStatusFilter('all'); setProjectFilter('all'); setDateFrom(''); setDateTo('');
   };
 
   const handleDeleteClick = (id, e) => { e.stopPropagation(); setConfirmDeleteId(id); };
@@ -179,6 +372,15 @@ const AllPOsView = ({ history, onLoadPO, onDeletePO }) => {
         ))}
       </div>
 
+      {/* ── Project management ── */}
+      <ProjectManager
+        projects={projects}
+        onCreateProject={onCreateProject}
+        onDeleteProject={onDeleteProject}
+        onRenameProject={onRenameProject}
+        poCountByProject={poCountByProject}
+      />
+
       {/* ── Filter bar ── */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
 
@@ -189,7 +391,7 @@ const AllPOsView = ({ history, onLoadPO, onDeletePO }) => {
             <input
               value={search}
               onChange={e => setSearch(e.target.value)}
-              placeholder="Search by PO number, vendor name, or filename…"
+              placeholder="Search by PO name, description, or vendor…"
               className="mac-glass-input"
               style={{ width: '100%', boxSizing: 'border-box', paddingLeft: 36, height: 40 }}
             />
@@ -244,6 +446,49 @@ const AllPOsView = ({ history, onLoadPO, onDeletePO }) => {
             />
           </div>
         </div>
+
+        {/* Row 3: project chips */}
+        {projects.length > 0 && (
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'rgba(255,255,255,0.35)', marginRight: 2 }}>
+              Project
+            </span>
+            <button
+              onClick={() => setProjectFilter('all')}
+              style={{
+                padding: '4px 12px', borderRadius: 99, fontSize: 11.5, fontWeight: 600, cursor: 'pointer',
+                background: projectFilter === 'all' ? 'rgba(123,97,255,0.2)' : 'rgba(255,255,255,0.03)',
+                color: projectFilter === 'all' ? '#a78bfa' : 'rgba(255,255,255,0.5)',
+                border: `1px solid ${projectFilter === 'all' ? 'rgba(123,97,255,0.35)' : 'rgba(255,255,255,0.08)'}`,
+              }}
+            >All</button>
+            {projects.map(p => {
+              const c = projectTagStyle(p.id);
+              const active = projectFilter === p.id;
+              return (
+                <button
+                  key={p.id}
+                  onClick={() => setProjectFilter(p.id)}
+                  style={{
+                    padding: '4px 12px', borderRadius: 99, fontSize: 11.5, fontWeight: 700, cursor: 'pointer',
+                    background: active ? c.bg : 'rgba(255,255,255,0.03)',
+                    color: active ? c.text : 'rgba(255,255,255,0.5)',
+                    border: `1px solid ${active ? c.border : 'rgba(255,255,255,0.08)'}`,
+                  }}
+                >{p.name}</button>
+              );
+            })}
+            <button
+              onClick={() => setProjectFilter('none')}
+              style={{
+                padding: '4px 12px', borderRadius: 99, fontSize: 11.5, fontWeight: 600, cursor: 'pointer',
+                background: projectFilter === 'none' ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.03)',
+                color: projectFilter === 'none' ? '#e5e5e5' : 'rgba(255,255,255,0.5)',
+                border: `1px solid ${projectFilter === 'none' ? 'rgba(255,255,255,0.2)' : 'rgba(255,255,255,0.08)'}`,
+              }}
+            >Unassigned</button>
+          </div>
+        )}
       </div>
 
       {/* Result count */}
@@ -257,8 +502,8 @@ const AllPOsView = ({ history, onLoadPO, onDeletePO }) => {
       <div className="mac-glass-card" style={{ overflow: 'hidden', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 20 }}>
 
         {/* Column headers */}
-        <div style={{ display: 'grid', gridTemplateColumns: '36px 28px 1.5fr 1.1fr 1.1fr 1.1fr 70px', padding: '12px 20px', gap: 12, background: 'rgba(255,255,255,0.02)', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
-          {['', '', 'PO / Vendor', 'Effective Date', 'Expiry Date', 'Status', ''].map((h, i) => (
+        <div style={{ display: 'grid', gridTemplateColumns: '36px 28px 1.5fr 0.9fr 1.1fr 1.1fr 1.1fr 70px', padding: '12px 20px', gap: 12, background: 'rgba(255,255,255,0.02)', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+          {['', '', 'PO Name', 'Project', 'Effective Date', 'Expiry Date', 'Status', ''].map((h, i) => (
             <div key={i} style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'rgba(255,255,255,0.4)' }}>{h}</div>
           ))}
         </div>
@@ -281,6 +526,7 @@ const AllPOsView = ({ history, onLoadPO, onDeletePO }) => {
           {filtered.map((po, idx) => {
             const isDeleting = confirmDeleteId === po.id;
             const isExpanded = expandedId === po.id;
+            const project = po.project_id ? projectsById[po.project_id] : null;
 
             return (
               <motion.div
@@ -295,7 +541,7 @@ const AllPOsView = ({ history, onLoadPO, onDeletePO }) => {
                   onClick={() => !isDeleting && onLoadPO(po.id)}
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: '36px 28px 1.5fr 1.1fr 1.1fr 1.1fr 70px',
+                    gridTemplateColumns: '36px 28px 1.5fr 0.9fr 1.1fr 1.1fr 1.1fr 70px',
                     padding: '13px 20px', gap: 12, alignItems: 'center',
                     cursor: isDeleting ? 'default' : 'pointer',
                     background: isDeleting ? 'rgba(239,68,68,0.06)' : isExpanded ? 'rgba(123,97,255,0.04)' : 'transparent',
@@ -318,17 +564,22 @@ const AllPOsView = ({ history, onLoadPO, onDeletePO }) => {
                     {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                   </button>
 
-                  {/* PO / Vendor */}
-                  <div style={{ minWidth: 0 }}>
+                  {/* PO name + description */}
+                  <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
                     <div style={{ fontSize: 13, fontWeight: 700, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 6 }}>
-                      {po.po_number || <span style={{ color: 'rgba(255,255,255,0.3)', fontStyle: 'italic', fontWeight: 400 }}>No PO number</span>}
+                      {po.po_name || <span style={{ color: 'rgba(255,255,255,0.3)', fontStyle: 'italic', fontWeight: 400 }}>Untitled PO</span>}
                       {po.has_missing_fields && (
                         <AlertTriangle size={10} style={{ color: '#f59e0b', flexShrink: 0 }} title="Some fields missing" />
                       )}
                     </div>
-                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.45)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {po.vendor_name || po.filename}
+                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.45)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {po.description || <span style={{ fontStyle: 'italic', color: 'rgba(255,255,255,0.25)' }}>No description generated</span>}
                     </div>
+                  </div>
+
+                  {/* Project tag */}
+                  <div style={{ overflow: 'hidden' }}>
+                    {project ? <ProjectTag project={project} /> : <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.2)' }}>—</span>}
                   </div>
 
                   {/* Effective date */}

@@ -4,8 +4,45 @@ import { motion } from 'framer-motion';
 import { Clock, Plus, Trash2, ChevronLeft, ChevronRight, UploadCloud } from 'lucide-react';
 import { parseAiDate, getDaysLeft, getDeadlineColor } from '../utils/helpers.js';
 
+// A small set of readable accent colors, assigned deterministically per project id
+// so a given project always renders with the same tag color across the app.
+const PROJECT_TAG_PALETTE = [
+  { bg: 'rgba(99,102,241,0.16)',  border: 'rgba(99,102,241,0.35)',  text: '#a5b4fc' },
+  { bg: 'rgba(16,185,129,0.16)',  border: 'rgba(16,185,129,0.35)',  text: '#6ee7b7' },
+  { bg: 'rgba(236,72,153,0.16)',  border: 'rgba(236,72,153,0.35)',  text: '#f9a8d4' },
+  { bg: 'rgba(245,158,11,0.16)',  border: 'rgba(245,158,11,0.35)',  text: '#fcd34d' },
+  { bg: 'rgba(6,182,212,0.16)',   border: 'rgba(6,182,212,0.35)',   text: '#67e8f9' },
+  { bg: 'rgba(217,70,239,0.16)',  border: 'rgba(217,70,239,0.35)',  text: '#e879f9' },
+];
+
+const projectTagStyle = (projectId) => {
+  let hash = 0;
+  for (let i = 0; i < projectId.length; i++) hash = (hash * 31 + projectId.charCodeAt(i)) >>> 0;
+  return PROJECT_TAG_PALETTE[hash % PROJECT_TAG_PALETTE.length];
+};
+
+const ProjectTag = ({ project, compact = false }) => {
+  if (!project) return null;
+  const c = projectTagStyle(project.id);
+  return (
+    <span
+      title={project.name}
+      style={{
+        display: 'inline-flex', alignItems: 'center',
+        maxWidth: compact ? 90 : 130,
+        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+        fontSize: 9.5, fontWeight: 700, letterSpacing: '0.02em',
+        padding: '2px 7px', borderRadius: 99,
+        background: c.bg, border: `1px solid ${c.border}`, color: c.text,
+      }}
+    >
+      {project.name}
+    </span>
+  );
+};
+
 // Individual card with hover state and Framer Motion lift
-const DeadlineCard = ({ po, onLoadPO, onDeletePO }) => {
+const DeadlineCard = ({ po, project, onLoadPO, onDeletePO }) => {
   const [hovered, setHovered] = useState(false);
   const color = getDeadlineColor(po.daysLeft);
   const isClosed = po.status === 'Closed';
@@ -26,14 +63,17 @@ const DeadlineCard = ({ po, onLoadPO, onDeletePO }) => {
     >
       <div style={{ flex: 1, minWidth: 0, paddingLeft: 4 }}>
         <div style={{ fontSize: 13, fontWeight: 700, color: isClosed ? 'rgba(255,255,255,0.5)' : '#ffffff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textDecoration: isClosed ? 'line-through' : 'none' }}>
-          {po.po_number || po.filename}
+          {po.po_name || 'Untitled PO'}
         </div>
-        <div style={{ fontSize: 11, marginTop: 3, fontWeight: 700, color: isClosed ? '#a1a1aa' : color }}>
-          {isClosed 
-            ? 'Closed' 
-            : (po.daysLeft < 0
-                ? `Expired ${Math.abs(po.daysLeft)}d ago`
-                : `Expires in ${po.daysLeft}d`)}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 3, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 11, fontWeight: 700, color: isClosed ? '#a1a1aa' : color }}>
+            {isClosed
+              ? 'Closed'
+              : (po.daysLeft < 0
+                  ? `Expired ${Math.abs(po.daysLeft)}d ago`
+                  : `Expires in ${po.daysLeft}d`)}
+          </span>
+          <ProjectTag project={project} compact />
         </div>
       </div>
 
@@ -56,8 +96,13 @@ const DeadlineCard = ({ po, onLoadPO, onDeletePO }) => {
   );
 };
 
-const Sidebar = ({ history, onNewUpload, onLoadPO, onDeletePO }) => {
+const Sidebar = ({ history, projects = [], onNewUpload, onLoadPO, onDeletePO }) => {
   const [collapsed, setCollapsed] = useState(false);
+
+  const projectsById = React.useMemo(
+    () => Object.fromEntries(projects.map(p => [p.id, p])),
+    [projects]
+  );
 
   const upcomingDeadlines = history
     .map(po => {
@@ -168,12 +213,14 @@ const Sidebar = ({ history, onNewUpload, onLoadPO, onDeletePO }) => {
         ) : (
           upcomingDeadlines.map(po => {
             const isClosed = po.status === 'Closed';
+            const project = po.project_id ? projectsById[po.project_id] : null;
+            const tooltip = `${po.po_name || 'Untitled PO'}${project ? ` · ${project.name}` : ''} · ${isClosed ? 'Closed' : (po.daysLeft < 0 ? `Expired ${Math.abs(po.daysLeft)}d ago` : `${po.daysLeft}d left`)}`;
             return collapsed ? (
               <motion.button
                 key={po.id}
                 onClick={() => onLoadPO(po.id)}
                 whileHover={{ scale: 1.25 }}
-                title={`${po.po_number || po.filename} · ${isClosed ? 'Closed' : (po.daysLeft < 0 ? `Expired ${Math.abs(po.daysLeft)}d ago` : `${po.daysLeft}d left`)}`}
+                title={tooltip}
                 style={{
                   width: 12, height: 12, borderRadius: '50%', flexShrink: 0,
                   background: isClosed ? '#71717a' : getDeadlineColor(po.daysLeft),
@@ -182,7 +229,7 @@ const Sidebar = ({ history, onNewUpload, onLoadPO, onDeletePO }) => {
                 }}
               />
             ) : (
-              <DeadlineCard key={po.id} po={po} onLoadPO={onLoadPO} onDeletePO={onDeletePO} />
+              <DeadlineCard key={po.id} po={po} project={project} onLoadPO={onLoadPO} onDeletePO={onDeletePO} />
             )
           })
         )}
