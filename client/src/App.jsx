@@ -67,6 +67,27 @@ const App = () => {
     return null;
   };
 
+  const handleAssignProjectFromList = async (poId, projectId) => {
+    try {
+      const res = await fetch(`http://localhost:8000/api/pos/${poId}/field`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ field: '_project_id', value: projectId })
+      });
+      if (res.ok) {
+        setHistory(prev => prev.map(po => po.id === poId ? { ...po, project_id: projectId } : po));
+        // Keep the open results page in sync if the same PO is currently loaded
+        if (dbId === poId) {
+          setResult(prev => prev ? { ...prev, _project_id: projectId } : prev);
+        }
+      }
+      return res.ok;
+    } catch (err) {
+      console.error("Failed to assign project", err);
+      return false;
+    }
+  };
+
   const handleDeleteProject = async (id) => {
     if (!window.confirm("Are you sure you want to delete this project? POs assigned to it will lose the tag.")) return;
     try {
@@ -400,6 +421,7 @@ const App = () => {
               onCreateProject={handleCreateProject}
               onDeleteProject={handleDeleteProject}
               onRenameProject={handleRenameProject}
+              onAssignProject={handleAssignProjectFromList}
             />
           )}
           

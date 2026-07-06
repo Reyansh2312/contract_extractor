@@ -261,7 +261,7 @@ const STATUS_FILTERS = [
 
 const AllPOsView = ({
   history, projects = [], onLoadPO, onDeletePO,
-  onCreateProject, onDeleteProject, onRenameProject,
+  onCreateProject, onDeleteProject, onRenameProject, onAssignProject,
 }) => {
   const [search,         setSearch]         = useState('');
   const [statusFilter,   setStatusFilter]   = useState('all');
@@ -270,6 +270,7 @@ const AllPOsView = ({
   const [dateTo,         setDateTo]         = useState('');
   const [expandedId,     setExpandedId]     = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [assigningId,    setAssigningId]    = useState(null); // po id currently showing the project dropdown
 
   const projectsById = React.useMemo(
     () => Object.fromEntries(projects.map(p => [p.id, p])),
@@ -346,6 +347,19 @@ const AllPOsView = ({
   const toggleExpand = (id, e) => {
     e.stopPropagation();
     setExpandedId(prev => prev === id ? null : id);
+  };
+
+  const handleAssignChange = async (poId, value, e) => {
+    if (e) e.stopPropagation();
+    if (value === '__new__') {
+      const name = window.prompt('New project name:');
+      if (!name || !name.trim()) { setAssigningId(null); return; }
+      const newId = onCreateProject && await onCreateProject(name.trim());
+      if (newId && onAssignProject) await onAssignProject(poId, newId);
+    } else if (onAssignProject) {
+      await onAssignProject(poId, value);
+    }
+    setAssigningId(null);
   };
 
   // Stats
@@ -577,9 +591,44 @@ const AllPOsView = ({
                     </div>
                   </div>
 
-                  {/* Project tag */}
-                  <div style={{ overflow: 'hidden' }}>
-                    {project ? <ProjectTag project={project} /> : <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.2)' }}>—</span>}
+                  {/* Project tag — click to assign/reassign without opening the PO */}
+                  <div
+                    onClick={e => e.stopPropagation()}
+                    style={{ overflow: 'visible', position: 'relative' }}
+                  >
+                    {assigningId === po.id ? (
+                      <select
+                        autoFocus
+                        value={po.project_id || ''}
+                        onChange={e => handleAssignChange(po.id, e.target.value, e)}
+                        onBlur={() => setAssigningId(null)}
+                        onClick={e => e.stopPropagation()}
+                        className="mac-glass-input"
+                        style={{ padding: '3px 6px', fontSize: 11.5, height: 28, colorScheme: 'dark', maxWidth: 150 }}
+                      >
+                        <option value="">Unassigned</option>
+                        {projects.map(p => (
+                          <option key={p.id} value={p.id}>{p.name}</option>
+                        ))}
+                        <option value="__new__">+ New project…</option>
+                      </select>
+                    ) : (
+                      <button
+                        onClick={e => { e.stopPropagation(); setAssigningId(po.id); }}
+                        title={project ? `Reassign project (currently ${project.name})` : 'Assign to a project'}
+                        style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'inline-flex' }}
+                      >
+                        {project ? <ProjectTag project={project} /> : (
+                          <span style={{
+                            display: 'inline-flex', alignItems: 'center', gap: 4,
+                            fontSize: 10.5, fontWeight: 600, padding: '2px 8px', borderRadius: 99,
+                            color: 'rgba(255,255,255,0.35)', border: '1px dashed rgba(255,255,255,0.18)',
+                          }}>
+                            <Plus size={9} /> Assign
+                          </span>
+                        )}
+                      </button>
+                    )}
                   </div>
 
                   {/* Effective date */}
