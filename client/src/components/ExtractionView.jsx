@@ -199,12 +199,14 @@ const ProjectSelector = ({ dbId, currentProjectId, projects = [], onUpdate, onCr
             className="mac-glass-input text-xs font-semibold cursor-pointer disabled:opacity-50"
             style={{ padding: '4px 10px', colorScheme: 'dark', color: currentProject ? '#34d399' : '#a1a1aa' }}
           >
-            <option value="">No Project Assigned</option>
+
+            <option value="" style={{ backgroundColor: '#1e1e1e', color: '#fff' }}>No Project Assigned</option>
             {projects.map(p => (
-              <option key={p.id} value={p.id}>{p.name}</option>
+              <option key={p.id} value={p.id} style={{ backgroundColor: '#1e1e1e', color: '#fff' }}>{p.name}</option>
             ))}
-            <option disabled>──────────</option>
-            <option value="NEW">+ Create New Project</option>
+            <option disabled style={{ backgroundColor: '#1e1e1e', color: '#fff' }}>──────────</option>
+            <option value="NEW" style={{ backgroundColor: '#1e1e1e', color: '#fff' }}>+ Create New Project</option>
+
           </select>
           {saving && <RefreshCw size={12} className="text-zinc-500 animate-spin ml-1" />}
         </div>
